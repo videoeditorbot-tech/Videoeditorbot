@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+episode.mp4
+short.mp4
+story_state.json
+sprites/
