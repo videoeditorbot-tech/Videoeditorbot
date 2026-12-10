@@ -4,3 +4,4 @@ pillow
 arabic-reshaper
 python-bidi
 requests
+imageio-ffmpeg
