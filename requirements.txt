@@ -1,0 +1,6 @@
+google-genai
+edge-tts
+pillow
+arabic-reshaper
+python-bidi
+requests
