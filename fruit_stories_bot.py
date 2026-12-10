@@ -56,6 +56,10 @@ USE_AI_IMAGES = os.getenv("USE_AI_IMAGES", "1") == "1"  # 0 = شخصيات مر�
 POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "")
 
 RUN_ONCE = os.getenv("RUN_ONCE", "0") == "1"
+# الآيدي بتاعك على تليجرام (اختياري). لو فاضي، أول واحد يبعت /start للبوت في الخاص بيبقى صاحبه
+ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
+# 1 = يقفل المسلسل القديم اللي اتكتب بالبرومبت القديم ويبدأ مسلسل جديد على طول
+SKIP_OLD_STORY = os.getenv("SKIP_OLD_STORY", "0") == "1"
 POST_EVERY_HOURS = float(os.getenv("POST_EVERY_HOURS", "6"))
 RETRY_AFTER_ERROR_MIN = float(os.getenv("RETRY_AFTER_ERROR_MIN", "20"))
 
@@ -71,9 +75,16 @@ LOCAL_STATE_FILE = os.path.join(BASE_DIR, "story_state.json")
 SPRITE_DIR = os.path.join(BASE_DIR, "sprites")
 CACHE_DIR = os.path.join(BASE_DIR, "cache")
 EPISODE_FILE = os.path.join(BASE_DIR, "episode.mp4")
-EPISODES_PER_STORY = 10
+# عدد حلقات كل مسلسل بيتختار عشوائي في المدى ده
+MIN_EPISODES = int(os.getenv("MIN_EPISODES", "5"))
+MAX_EPISODES = int(os.getenv("MAX_EPISODES", "7"))
 
-MAX_SECONDS = 58.0
+# مدة الحلقة لازم تبقى بين 50 و 60 ثانية. بنستهدف 51-59 عشان نسيب هامش أمان للتجميع
+MIN_SECONDS, MAX_SECONDS = 50.0, 60.0
+TARGET_MIN, TARGET_MAX = 51.0, 59.0
+SCENE_PAUSE = 0.3        # سكتة صغيرة بعد كل جملة (بتدي إحساس درامي)
+MAX_PAUSE = 1.2          # أقصى سكتة بعد الجملة لما الحلقة تطلع قصيرة شوية
+DEFAULT_WPS = 2.2        # تقدير مبدئي للكلمات في الثانية، وبيتظبط من الأصوات الحقيقية
 MAX_ATTEMPTS = 3
 FPS = int(os.getenv("FPS", "24"))
 W, H = 1080, 1920            # أبعاد الفيديو النهائي (شورت)
@@ -128,59 +139,90 @@ def check_setup(verbose=True):
 
 # ===================== 1) كتابة القصة والحلقات =====================
 STORY_PROMPT = """
-انت كاتب دراما مصري شاطر. اكتب فكرة مسلسل قصير من {n} حلقات بالعامية المصرية
-شخصياته كلها فواكه أو خضار (مثلاً: الأم فراولة، الأب بطيخ، الابن ليمونة...).
-الدراما لازم تكون مشوقة وفيها صراع وأسرار وتحولات (عيلة، حب، صحوبية، غيرة، لغز...)
-وكل حلقة تخلص بحاجة تشد المشاهد للحلقة اللي بعدها، والحلقة الأخيرة بتقفل القصة.
-مناسبة لكل الأعمار: من غير ألفاظ خارجة أو سياسة أو دين.
-القصص اللي اتعملت قبل كده (ماتكررهاش): {used}
+انت كاتب مسلسلات مصري محترف، وشغلك إن المشاهد مايقدرش يبطّل يتفرج.
+اكتب مسلسل قصير من {n} حلقات بالعامية المصرية، شخصياته فواكه وخضار.
+مناسب لكل الأعمار: من غير ألفاظ خارجة أو سياسة أو دين أو عنف دموي. الإثارة تيجي من الأسرار والخيانة والمفاجآت.
+نوع المسلسل ده: {genre}
+القصة لازم تبدأ من الحدث ده: {hook}
+البطل ماينفعش يكون فاكهة من دول (اتعملوا أبطال قبل كده): {avoid_heroes}
+
+المسلسلات اللي اتعملت قبل كده. ممنوع تكرر فكرة أي واحد منهم أو سره أو شكل حبكته،
+حتى لو غيّرت الأسماء أو الفواكه أو المكان. عايزين فكرة جديدة فعلاً:
+{used}
+
+قبل ما تكتب: فكّر في 3 أفكار مختلفة تماماً (غموض، دراما عيلة، منافسة، مغامرة، جريمة خفيفة...)
+واختار الأقوى والأكتر مفاجأة. رجّع الفكرة المختارة بس.
+
+المسلسل لازم يكون فيه:
+- بطل عنده هدف واضح ومحتاجه بجد، وحاجة كبيرة هيخسرها لو فشل (بيته، حبيبه، سمعته، أخوه...).
+- خصم أو عقبة قوية واقفة قصاده.
+- سر كبير (central_secret) المشاهد مايعرفوش لحد الحلقة {reveal}، بس فيه تلميحات صغيرة ليه من الحلقات الأولى.
+- شخصية المشاهد هيشك فيها غلط، وشخصية طيبة في الظاهر بس مخبية حاجة.
+- أحداث ملموسة: حد اختفى، رسالة مجهولة، حاجة اتسرقت، وصية، مسابقة، صورة قديمة، فضيحة... مش مشاعر عامة.
+- التحولات دي بالترتيب:
+{schedule}
+- كل عنصر في outline: إيه اللي بيحصل بالظبط في الحلقة، وبعدين " | النهاية: " والمفاجأة اللي بتقفل بيها.
 
 الشخصيات من 3 لـ 5 بس (من غير الراوي). الراوي كمان شخصية فاكهة حكيمة وليها شكل.
 لكل شخصية:
-- image_prompt: وصف شكلها بالإنجليزي لرسمها، فاكهة كرتونية لطيفة بوش وإيدين وهدوم بسيطة تناسب دورها
-  (مثال: "a cute cartoon strawberry mother wearing a small apron, kind smiling face").
-- color: لون جسمها بكود hex (مثال "#e63946").
 - fruit: نوعها بالإنجليزي، واحدة بس من دول: strawberry, watermelon, lemon, orange, apple, tomato,
   pear, banana, grape, carrot, eggplant, pineapple, mango.
+- color: لون جسمها بكود hex (مثال "#e63946").
+- secret: سر الشخصية دي أو اللي مخبياه (لو مفيش اكتب "").
 
-الأماكن: اختار من 2 لـ 4 أماكن للأحداث من القايمة دي بس (اكتب الـ key زي ما هو):
+الأماكن: اختار من 3 لـ 6 أماكن للأحداث من القايمة دي بس (اكتب الـ key زي ما هو):
 {location_keys}
 
 رجّع JSON بس بالشكل ده:
-{{"title": "اسم المسلسل", "hashtags": "#هاشتاج1 #هاشتاج2",
-  "narrator_character": {{"image_prompt": "...", "color": "#...", "fruit": "pear", "gender": "male أو female", "age": "elder"}},
-  "characters": [{{"name": "الاسم", "image_prompt": "...", "color": "#...", "fruit": "...",
+{{"title": "اسم مسلسل يشد", "hashtags": "#هاشتاج1 #هاشتاج2",
+  "logline": "جملة واحدة: مين البطل، عايز إيه، وإيه اللي واقف قصاده",
+  "hero_fruit": "نوع فاكهة البطل بالإنجليزي",
+  "central_secret": "السر الكبير بالتفصيل (للكاتب بس)",
+  "narrator_character": {{"fruit": "pear", "color": "#...", "gender": "male أو female", "age": "elder"}},
+  "characters": [{{"name": "الاسم", "fruit": "...", "color": "#...",
                    "gender": "male أو female", "age": "child أو adult أو elder",
-                   "role": "دورها في القصة", "personality": "طباعها"}}],
-  "locations": ["kitchen", "garden"],
-  "outline": ["ملخص أحداث الحلقة 1", "ملخص الحلقة 2", "... لحد الحلقة {n}"]}}
+                   "role": "دورها في القصة", "personality": "طباعها", "secret": "..."}}],
+  "locations": ["kitchen", "garden", "market"],
+  "outline": ["أحداث الحلقة 1 | النهاية: ...", "... لحد الحلقة {n}"]}}
 """
 
 EPISODE_PROMPT = """
-انت كاتب دراما مصري. بنكتب مسلسل فواكه من {n_total} حلقات بالعامية المصرية.
+انت كاتب مسلسلات مصري محترف. بنكتب مسلسل فواكه من {n_total} حلقات بالعامية المصرية، وكل حلقة شورت أقل من دقيقة.
+المشاهد على الموبايل بيقرر في أول 3 ثواني يكمّل ولا يقلب، فكل جملة لازم تشده.
 
 بيانات المسلسل:
 {bible}
 
-الأحداث اللي حصلت في الحلقات اللي فاتت:
+السر الكبير (للكاتب بس، ماتكشفوش قبل الحلقة {reveal}): {secret}
+
+خطة المسلسل كله:
+{plan}
+
+اللي حصل فعلاً في الحلقات اللي فاتت:
 {previous}
+
+اكتب الحلقة رقم {n} من {n_total}. المفروض يحصل فيها: {beat}
+(تقدر تزوّد التوتر أو تضيف تفصيلة مفاجئة، بس من غير ما تناقض اللي فات أو تبوّظ الخطة.)
 
 الأماكن المتاحة (location هو رقم المكان): {locations}
 
-اكتب الحلقة رقم {n} من {n_total}. المفروض يحصل فيها: {beat}
-
-الشروط:
-- من 5 لـ 8 مشاهد، كل مشهد جملة أو جملتين قصار، وفيه متكلم واحد.
-- مجموع كلمات الحلقة كلها مايزيدش عن {max_words} كلمة عشان تفضل أقل من دقيقة.
+قواعد الشد:
 - {opening}
+- الحلقة حوار بين الشخصيات. الراوي يتكلم مرتين بالكتير، ومايحكيش حاجة الشخصيات تقدر تقولها.
+- كل مشهد لازم يحرّك الأحداث: اتهام، كدبة، كشف، تهديد، اعتراف، قرار، خناقة. ممنوع مشاهد ترحيب أو كلام عام.
+- فيه مفاجأة واحدة على الأقل في نص الحلقة، غير اللي في آخرها.
+- الجمل قصيرة وحادة وفيها مشاعر حقيقية، بلهجة مصرية طبيعية زي الناس بتتكلم.
+- ممنوع: الحكم والمواعظ، "يا ترى إيه اللي هيحصل"، إن الشخصية تشرح مشاعرها بكلام كبير.
 - {ending}
-- لازم تلتزم باللي حصل قبل كده (أسماء، أسرار، علاقات) من غير تناقض.
+- لازم تلتزم باللي حصل قبل كده (أسماء، أسرار، علاقات).
+- من 6 لـ 9 مشاهد، كل مشهد جملة أو اتنين قصار بمتكلم واحد، ومجموع الكلمات كلها بين {min_words} و {max_words} كلمة (مهم جداً: الحلقة لازم تبقى بين 50 و 60 ثانية).
 - speaker لازم يكون اسم شخصية من الشخصيات بالظبط، أو "{narrator}".
+- emotion لكل مشهد واحدة من: normal, angry, sad, scared, excited, whisper, shocked.
 
 رجّع JSON بس:
-{{"episode_title": "عنوان الحلقة",
-  "scenes": [{{"speaker": "الاسم", "text": "الجملة", "location": 0}}],
-  "summary": "ملخص 2 لـ 3 جمل بالأحداث المهمة اللي حصلت في الحلقة دي (للذاكرة)"}}
+{{"episode_title": "عنوان قصير يشد ومايحرقش المفاجأة",
+  "scenes": [{{"speaker": "الاسم", "text": "الجملة", "location": 0, "emotion": "normal"}}],
+  "summary": "ملخص 2 لـ 3 جمل بالأحداث والأسرار اللي اتكشفت والمفاجأة اللي الحلقة خلصت بيها (للذاكرة)"}}
 """
 
 
@@ -198,6 +240,23 @@ LOCATION_LIBRARY = {
     "shop": ("المحل", "a small cartoon juice shop interior with a wooden counter"),
     "clinic": ("العيادة", "a friendly cartoon clinic room with a bed and medicine shelves"),
     "rooftop": ("السطح بالليل", "a cartoon rooftop at night with stars and city lights"),
+    "fridge": ("جوه التلاجة", "the inside of a giant cartoon refrigerator with shelves, cold blue light"),
+    "juice_factory": ("مصنع العصير", "a big cartoon juice factory with pipes, tanks and conveyor belts"),
+    "attic": ("السندرة", "a dusty cartoon attic with old boxes, a trunk and a small round window"),
+    "basement": ("البدروم", "a dim cartoon basement with a single lamp and old shelves"),
+    "forest": ("الغابة", "a mysterious cartoon forest with tall trees and soft fog"),
+    "cave": ("المغارة", "a cartoon cave with glowing crystals"),
+    "river": ("النيل", "a cartoon riverside on the Nile with a small felucca boat at sunset"),
+    "desert": ("الصحرا", "a cartoon desert with sand dunes and a small oasis"),
+    "palace": ("القصر", "a fancy cartoon palace hall with chandeliers and a red carpet"),
+    "wedding": ("قاعة الفرح", "a cartoon wedding hall decorated with lights and flowers"),
+    "cafe": ("القهوة", "a cozy cartoon Egyptian street cafe with small tables and lanterns"),
+    "train": ("محطة القطر", "a cartoon train station platform with an old train"),
+    "library": ("المكتبة", "a cartoon library with tall bookshelves and warm light"),
+    "hospital": ("المستشفى", "a bright cartoon hospital corridor"),
+    "stadium": ("الملعب", "a cartoon football stadium with green grass and stands"),
+    "police": ("القسم", "a friendly cartoon police station office with a desk and a wanted board"),
+    "storm_night": ("ليلة العاصفة", "a cartoon village street at night in a storm with rain and lightning"),
 }
 DEFAULT_LOCATION_KEYS = ["home", "garden", "market"]
 
@@ -219,6 +278,26 @@ def story_locations(story):
         if isinstance(l, dict) and not l.get("key"):
             l["key"] = next((k for k, v in LOCATION_LIBRARY.items() if v[0] == l.get("name")), "home")
     return locs
+
+
+def story_len(story):
+    """عدد حلقات المسلسل. المسلسلات القديمة (من غير العدد) بتخلص على 7."""
+    if not story.get("n_episodes"):
+        story["n_episodes"] = max(MAX_EPISODES, len(story.get("summaries", [])) + 1)
+    return story["n_episodes"]
+
+
+def twist_schedule(n):
+    """توزيع التحولات على عدد الحلقات."""
+    plan = {1: ["حدث صادم من أول ثانية يحط البطل في مشكلة"]}
+    for ep, text in ((2, "مفاجأة تقلب الموازين"),
+                     (math.ceil(n / 2), "كشف نص الحقيقة، ويطلع إن اللي كنا فاكرينه غلط"),
+                     (n - 2, "أسوأ لحظة للبطل: يخسر حاجة مهمة أو حد قريب يخونه"),
+                     (n - 1, "كشف السر الكبير"),
+                     (n, "مواجهة ونهاية مرضية فيها لمسة مفاجئة")):
+        ep = min(max(ep, 2), n)
+        plan.setdefault(ep, []).append(text)
+    return "\n".join(f"  حلقة {ep}: {' + '.join(t)}." for ep, t in sorted(plan.items()))
 
 
 def parse_json(text):
@@ -265,12 +344,100 @@ def ask_json(prompt):
     raise RuntimeError("كل موديلات Gemini فشلت:\n" + "\n".join(errors))
 
 
-def new_story(finished_titles):
-    used = "، ".join(finished_titles[-20:]) or "لا يوجد"
+# ---------- منع تكرار الأفكار ----------
+GENRES = [
+    "غموض وتحقيق في لغز", "دراما عيلة وأسرار قديمة", "منافسة ومسابقة كبيرة", "مغامرة ورحلة لمكان بعيد",
+    "كوميديا مواقف فيها لغز", "حب خفيف وغيرة وسوء فهم", "صراع على ورث أو بيت العيلة", "هروب وإنقاذ",
+    "سرقة وخطة ذكية لاسترجاع حاجة", "حرب بين محلين في نفس الشارع", "انتحال شخصية وحد بيعيش بوش تاني",
+    "صحاب بيتفرقوا بسبب خيانة", "تحدي مستحيل في وقت قليل", "غريب وصل البلد وقلب حياة الكل",
+]
+HOOKS = [
+    "رسالة مجهولة من غير توقيع", "حد مهم اختفى فجأة", "وصية غريبة اتقرت", "صورة قديمة فيها حد مش المفروض يكون فيها",
+    "مسابقة جايزتها تغيّر حياة الفايز", "حاجة غالية اتسرقت في ليلة فرح", "ضيف غريب خبط على الباب بالليل",
+    "خريطة قديمة لقوها في السندرة", "مفتاح مالوش باب", "إشاعة انتشرت في السوق", "أخ توأم محدش كان يعرف عنه",
+    "حد صحي مش فاكر حاجة", "عقد بيع البيت اتمضى من غير ما حد يعرف", "تلاجة البيت هتتفصل والكل لازم يهرب",
+    "مصنع العصير بيدوّر على فواكه جديدة", "بلاغ كاذب ضد البطل", "عاصفة قفلت الكل في مكان واحد",
+    "موبايل وقع ومعاه رسايل سرية", "إعلان عن جايزة لمين يلاقي حاجة ضايعة", "خطوبة اتلغت قبل الفرح بيوم",
+]
+SIMILAR_LIMIT = 0.35   # أكتر من كده = الفكرة شبه فكرة قديمة
+
+
+def _words(text):
+    """كلمات مهمة من النص بعد توحيد شكل الحروف العربي."""
+    text = re.sub(r"[\u064B-\u0652]", "", (text or "").lower())
+    for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي")):
+        text = text.replace(a, b)
+    stop = {"في", "من", "علي", "الي", "عن", "مع", "اللي", "بعد", "قبل", "لما", "كان", "بيكون", "عشان",
+            "وبعدين", "هو", "هي", "ان", "او", "لكن", "بس", "كل", "حد", "حاجه", "يعني", "وهو", "وهي"}
+    return {w for w in re.findall(r"[\w]+", text) if len(w) > 2 and w not in stop}
+
+
+def similarity(a, b):
+    wa, wb = _words(a), _words(b)
+    return len(wa & wb) / len(wa | wb) if wa and wb else 0.0
+
+
+def story_fingerprint(story):
+    return f"{story.get('title', '')} {story.get('logline', '')} {story.get('central_secret', '')}"
+
+
+def pick_least_recent(options, recent):
+    """يختار حاجة مااتستخدمتش، أو اللي استخدامها أقدم حاجة."""
+    unused = [o for o in options if o not in recent]
+    if unused:
+        return random.choice(unused)
+    return min(options, key=lambda o: max(i for i, r in enumerate(recent) if r == o))
+
+
+def new_story(state):
+    """يكتب مسلسل جديد بنوع وحدث بداية مختلفين، ويتأكد إن فكرته مش شبه أي مسلسل قبل كده."""
+    history = state.setdefault("history", [])
+    known = {h.get("title") for h in history}
+    for t in state.get("finished", []):   # مسلسلات قديمة قبل التحديث: عندنا اسمها بس
+        if t not in known:
+            history.insert(0, {"title": t})
+            known.add(t)
+    if state.get("story") and state["story"].get("title") not in known:
+        old = state["story"]
+        history.append({"title": old.get("title"), "logline": old.get("logline", ""),
+                        "secret": old.get("central_secret", "")})
+
+    genre = pick_least_recent(GENRES, [h.get("genre") for h in history])
+    hook = pick_least_recent(HOOKS, [h.get("hook") for h in history])
+    heroes = [h.get("hero") for h in history[-6:] if h.get("hero")]
+    used = "\n".join(
+        f"- {h['title']}" + (f": {h['logline']}" if h.get("logline") else "")
+        + (f" (السر: {h['secret'][:120]})" if h.get("secret") else "")
+        for h in history[-25:]) or "لا يوجد"
+    print(f"  نوع المسلسل: {genre} | البداية: {hook}")
+
+    best, best_score = None, 2.0
+    for attempt in range(1, 4):
+        story = _write_story(used, genre, hook, "، ".join(heroes) or "مفيش")
+        score = max([similarity(story_fingerprint(story), f"{h.get('title', '')} {h.get('logline', '')} "
+                                f"{h.get('secret', '')}") for h in history] +
+                    [1.0 if story["title"] in known else 0.0] + [0.0])
+        print(f"  فكرة {attempt}: {story['title']} (تشابه مع القديم {score:.0%})")
+        if score < best_score:
+            best, best_score = story, score
+        if score <= SIMILAR_LIMIT:
+            break
+        used += f"\n- {story['title']}: {story.get('logline', '')} (اترفضت لأنها شبه القديم)"
+    best["genre"], best["hook"] = genre, hook
+    history.append({"title": best["title"], "logline": best.get("logline", ""),
+                    "secret": best.get("central_secret", "")[:200], "genre": genre, "hook": hook,
+                    "hero": (best.get("hero_fruit") or "").strip().lower()})
+    state["history"] = history[-60:]
+    return best
+
+
+def _write_story(used, genre, hook, avoid_heroes):
+    n_eps = random.randint(MIN_EPISODES, MAX_EPISODES)
     story = ask_json(STORY_PROMPT.format(
-        n=EPISODES_PER_STORY, used=used,
+        n=n_eps, used=used, genre=genre, hook=hook, avoid_heroes=avoid_heroes,
+        reveal=n_eps - 1, schedule=twist_schedule(n_eps),
         location_keys="، ".join(f"{k} ({v[0]})" for k, v in LOCATION_LIBRARY.items())))
-    if not story.get("characters") or len(story.get("outline", [])) < EPISODES_PER_STORY:
+    if not story.get("characters") or len(story.get("outline", [])) < n_eps:
         raise ValueError("القصة ناقصة (شخصيات أو حلقات)")
     story["title"] = (story.get("title") or "مسلسل الفواكه").strip()
     story["characters"] = [c for c in story["characters"]
@@ -283,37 +450,46 @@ def new_story(finished_titles):
     }
     narrator["name"] = NARRATOR
     story["characters"].append(narrator)
-    story["outline"] = story["outline"][:EPISODES_PER_STORY]
+    story["outline"] = [o if isinstance(o, str) else json.dumps(o, ensure_ascii=False)
+                        for o in story["outline"][:n_eps]]
+    story["n_episodes"] = n_eps
+    story["central_secret"] = (story.get("central_secret") or "").strip()
     keys = []
     for l in story.get("locations") or []:
         k = (l.get("key") if isinstance(l, dict) else str(l)).strip().lower()
         if k in LOCATION_LIBRARY and k not in keys:
             keys.append(k)
-    story["locations"] = [location_from_key(k) for k in (keys[:4] or DEFAULT_LOCATION_KEYS)]
+    story["locations"] = [location_from_key(k) for k in (keys[:6] or DEFAULT_LOCATION_KEYS)]
     story_locations(story)
     story["summaries"] = []
     return story
 
 
-def generate_episode(story, n, max_words):
+def generate_episode(story, n, min_words, max_words):
     bible = json.dumps(
-        {"title": story["title"],
-         "characters": [{k: c.get(k) for k in ("name", "gender", "age", "role", "personality")}
+        {"title": story["title"], "logline": story.get("logline", ""),
+         "characters": [{k: c.get(k) for k in ("name", "gender", "age", "role", "personality", "secret")}
                         for c in story["characters"] if c["name"] != NARRATOR]},
         ensure_ascii=False,
     )
+    plan = "\n".join(f"حلقة {i + 1}: {o}" for i, o in enumerate(story["outline"][:story_len(story)]))
     previous = "\n".join(
         f"حلقة {i + 1}: {s}" for i, s in enumerate(story["summaries"])
     ) or "دي أول حلقة."
-    last = n == EPISODES_PER_STORY
+    total_eps = story_len(story)
+    last = n == total_eps
     ep = ask_json(EPISODE_PROMPT.format(
-        n=n, n_total=EPISODES_PER_STORY, bible=bible, previous=previous,
-        beat=story["outline"][n - 1], max_words=max_words, narrator=NARRATOR,
+        n=n, n_total=total_eps, bible=bible, previous=previous, plan=plan, min_words=min_words,
+        secret=story.get("central_secret") or "مش متحدد، ابنيه من الخطة",
+        reveal=total_eps - 1,
+        beat=story["outline"][min(n, len(story["outline"])) - 1], max_words=max_words, narrator=NARRATOR,
         locations="، ".join(f"{i}: {l.get('name', '')}" for i, l in enumerate(story_locations(story))),
-        opening=("ابدأ بداية قوية تشد المشاهد من أول جملة." if n == 1 else
-                 "ابدأ بتلخيص سريع جداً (جملة واحدة) للي حصل في الحلقة اللي فاتت."),
-        ending=("اقفل القصة كلها بنهاية مرضية، وفي الآخر الراوي يدعو المشاهد يتابع القناة لمسلسل جديد." if last else
-                "اقفل الحلقة بحاجة مفاجئة تخلي المشاهد مستني الحلقة الجاية، والراوي يقول جملة قصيرة تدعو للمتابعة."),
+        opening=("أول جملة لازم تكون صدمة أو سؤال يشد (حدث غريب، اتهام، سر)، مش تعريف بالشخصيات." if n == 1 else
+                 "أول جملة تفكير خاطف بالمفاجأة اللي خلصت بيها الحلقة اللي فاتت (حوالي 6 كلمات)، وبعدها على طول في الأحداث."),
+        ending=("اكشف كل الأسرار، واعمل مواجهة، واقفل القصة بنهاية مرضية فيها لمسة مفاجئة حلوة. "
+                "في الآخر الراوي يدعو المشاهد يتابع القناة لمسلسل جديد." if last else
+                "قبل الآخر بمشهد: مفاجأة من شخصية (كشف، جملة صادمة، حد يظهر فجأة، حاجة تختفي) والحلقة تتقطع عندها من غير حل. "
+                "آخر مشهد الراوي يقول جملة قصيرة جداً تدعو للمتابعة من غير ما يحرق حاجة."),
     ))
     names = {c["name"] for c in story["characters"]}
     scenes = []
@@ -329,8 +505,11 @@ def generate_episode(story, n, max_words):
         except (TypeError, ValueError):
             loc = 0
         loc = min(max(loc, 0), len(story_locations(story)) - 1)
+        emotion = (s.get("emotion") or "normal").strip().lower()
+        if emotion not in EMOTIONS:
+            emotion = "normal"
         if text:
-            scenes.append({"speaker": speaker, "text": text, "location": loc})
+            scenes.append({"speaker": speaker, "text": text, "location": loc, "emotion": emotion})
     if not scenes:
         raise ValueError("الحلقة فاضية")
     ep["scenes"] = scenes
@@ -914,78 +1093,201 @@ def fruit_shape(kind, phase, d, body):
     return None
 
 
-def draw_face(d, fx, fy, s, mouth, blink):
-    S = lambda v: int(v * s)
-    for side in (-1, 1):
-        ex, ey = fx + side * S(105), fy - S(50)
-        d.ellipse((ex - S(48), ey - S(55), ex + S(48), ey + S(55)), fill=(255, 255, 255))
-        if blink:
-            d.line((ex - S(40), ey, ex + S(40), ey), fill=(30, 30, 30), width=max(4, S(8)))
-        else:
-            d.ellipse((ex - S(20), ey - S(20), ex + S(24), ey + S(28)), fill=(25, 25, 25))
-            d.ellipse((ex - S(6), ey - S(14), ex + S(6), ey - S(2)), fill=(255, 255, 255))
-        cx, cy = fx + side * S(165), fy + S(75)
-        d.ellipse((cx - S(35), cy - S(25), cx + S(35), cy + S(25)), fill=(255, 150, 160))
-    mh = S(14 + 100 * mouth)
-    top = fy + S(90)
-    d.ellipse((fx - S(60), top, fx + S(60), top + mh), fill=(120, 20, 40))
-    if mouth > 0.3:
-        d.ellipse((fx - S(35), top + mh - S(32), fx + S(35), top + mh), fill=(230, 90, 100))
+SS = 2   # بنرسم الشخصية بضعف الحجم وبعدين نصغّرها، عشان الحواف تبقى ناعمة
 
 
-def draw_blob(color, mouth, blink, kind="round"):
-    """شخصية فاكهة مرسومة بالكود بشكل نوع الفاكهة: mouth من 0 لـ 1."""
+class ScaledDraw:
+    """غلاف لـ ImageDraw بيضرب كل الإحداثيات والسُمك في رقم ثابت."""
+    def __init__(self, draw, k):
+        self.d, self.k = draw, k
+
+    def _p(self, xy):
+        if isinstance(xy[0], (tuple, list)):
+            return [(x * self.k, y * self.k) for x, y in xy]
+        return [v * self.k for v in xy]
+
+    def _kw(self, kw):
+        if "width" in kw:
+            kw["width"] = max(1, int(kw["width"] * self.k))
+        return kw
+
+    def ellipse(self, xy, **kw):
+        self.d.ellipse(self._p(xy), **self._kw(kw))
+
+    def rectangle(self, xy, **kw):
+        self.d.rectangle(self._p(xy), **self._kw(kw))
+
+    def polygon(self, xy, **kw):
+        self.d.polygon(self._p(xy), **self._kw(kw))
+
+    def line(self, xy, **kw):
+        self.d.line(self._p(xy), **self._kw(kw))
+
+    def arc(self, xy, start, end, **kw):
+        self.d.arc(self._p(xy), start, end, **self._kw(kw))
+
+    def chord(self, xy, start, end, **kw):
+        self.d.chord(self._p(xy), start, end, **self._kw(kw))
+
+
+def _shaded_layer(size, body, box):
+    """لون الجسم بتظليل: فاتح في النص وأغمق ناحية الأطراف."""
     from PIL import Image, ImageDraw, ImageFilter
-    size = (640, 780)
+    l, t, r, b = box
+    g = Image.new("L", size, 0)
+    gd = ImageDraw.Draw(g)
+    cx, cy = l + (r - l) * 0.42, t + (b - t) * 0.40
+    R = max(r - l, b - t) * 0.72
+    steps = 24
+    for i in range(steps):
+        rad = R * (1 - i / steps)
+        gd.ellipse((cx - rad, cy - rad * 1.1, cx + rad, cy + rad * 1.1),
+                   fill=min(255, int(255 * i / (steps * 0.5))))
+    g = g.filter(ImageFilter.GaussianBlur(10 * SS))
+    return Image.composite(Image.new("RGBA", size, body + (255,)),
+                           Image.new("RGBA", size, _shade(body, 0.66) + (255,)), g)
+
+
+def build_fruit_body(color, kind):
+    """جسم الشخصية من غير الوش (بيترسم مرة واحدة): ظل، إطار، لمعة، خدود، إيدين ورجلين."""
+    from PIL import Image, ImageDraw, ImageFilter
+    size = (640 * SS, 840 * SS)
     body = hex_rgb(color) if color else FRUIT_COLORS.get(kind, FRUIT_COLORS["round"])
-    dark = _shade(body, 0.6)
+    limb = _shade(body, 0.55)
 
     mask = Image.new("L", size, 0)
-    fx, fy, s = fruit_shape(kind, "mask", ImageDraw.Draw(mask), body)
-    left, top_y, right, bottom = mask.getbbox()
+    fx, fy, s = fruit_shape(kind, "mask", ScaledDraw(ImageDraw.Draw(mask), SS), body)
+    box2 = mask.getbbox()
+    l, t, r, b = [v / SS for v in box2]
 
     img = Image.new("RGBA", size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    # رجلين وإيدين (ورا الجسم)
-    feet = (90, 60, 45)
+    d = ScaledDraw(ImageDraw.Draw(img), SS)
+    # إيدين (بجوانتي أبيض كرتون) ورجلين بجزمة - ورا الجسم
     for side in (-1, 1):
-        x = 320 + side * 85
-        d.ellipse((x - 55, bottom - 30, x + 55, min(size[1] - 1, bottom + 45)), fill=feet)
-        ax = left - 20 if side < 0 else right + 20
-        d.ellipse((ax - 30, fy + 10, ax + 30, fy + 120), fill=dark)
-    # الإطار الغامق حوالين الجسم
-    outline = mask.filter(ImageFilter.MaxFilter(13))
-    img.paste(Image.new("RGBA", size, dark + (255,)), (0, 0), outline)
-    # الجسم + تفاصيله (مقصوصة على شكل الجسم)
-    layer = Image.new("RGBA", size, body + (255,))
-    ld = ImageDraw.Draw(layer)
-    ld.ellipse((left + 40, top_y + 40, left + 40 + (right - left) // 4, top_y + 40 + (bottom - top_y) // 6),
-               fill=_tint(body, 0.4))   # لمعة
-    fruit_shape(kind, "texture", ld, body)
+        sx, sy = (l + 18 if side < 0 else r - 18), fy + 30
+        hx = min(610, max(30, sx + side * 70))   # الإيد ماتخرجش برة الصورة
+        hy = sy + (85 if abs(hx - sx) > 45 else 120)
+        d.line((sx, sy, hx, hy), fill=limb, width=20)
+        d.ellipse((hx - 26, hy - 26, hx + 26, hy + 26), fill=(250, 250, 250), outline=(70, 60, 60), width=3)
+        x = 320 + side * 75
+        d.line((x, b - 30, x, b + 30), fill=limb, width=18)
+        sx2 = x + side * 12
+        d.ellipse((sx2 - 50, b + 18, sx2 + 50, b + 62), fill=(75, 45, 35))
+        d.ellipse((sx2 - 30, b + 23, sx2 + 2, b + 36), fill=(125, 90, 70))
+    # إطار غامق ناعم حوالين الجسم
+    outline = mask.filter(ImageFilter.GaussianBlur(6 * SS)).point(lambda v: 255 if v > 10 else 0)
+    img.paste(Image.new("RGBA", size, _shade(body, 0.45) + (255,)), (0, 0), outline)
+    # الجسم بالتظليل + تفاصيل الفاكهة + لمعة
+    layer = _shaded_layer(size, body, box2)
+    fruit_shape(kind, "texture", ScaledDraw(ImageDraw.Draw(layer), SS), body)
+    hl = Image.new("L", size, 0)
+    w0, h0 = r - l, b - t
+    ImageDraw.Draw(hl).ellipse([v * SS for v in (l + w0 * 0.14, t + h0 * 0.08, l + w0 * 0.40, t + h0 * 0.26)], fill=170)
+    hl = hl.filter(ImageFilter.GaussianBlur(9 * SS))
+    layer = Image.composite(Image.new("RGBA", size, (255, 255, 255, 255)), layer, hl)
     img.paste(layer, (0, 0), mask)
-    fruit_shape(kind, "top", d, body)
-    draw_face(d, fx, fy, s, mouth, blink)
-    return img
+    # خدود وردي ناعمة
+    blush = Image.new("RGBA", size, (255, 110, 130, 0))
+    bd = ScaledDraw(ImageDraw.Draw(blush), SS)
+    for side in (-1, 1):
+        cx, cy = fx + side * 160 * s, fy + 70 * s
+        bd.ellipse((cx - 38 * s, cy - 22 * s, cx + 38 * s, cy + 22 * s), fill=(255, 110, 130, 140))
+    img = Image.alpha_composite(img, blush.filter(ImageFilter.GaussianBlur(5 * SS)))
+    # ورق وعيدان فوق الجسم
+    fruit_shape(kind, "top", ScaledDraw(ImageDraw.Draw(img), SS), body)
+    return img, (fx, fy, s)
+
+
+# (رفع الحاجب الداخلي، رفع الحاجب الخارجي) - رقم سالب = لفوق
+BROWS = {"normal": (0, -4), "angry": (22, -10), "sad": (-16, 8), "scared": (-18, 4),
+         "shocked": (-24, -24), "excited": (-14, -14), "whisper": (4, 0)}
+
+
+def draw_face(d, fx, fy, s, mouth, blink, emotion="normal"):
+    """عيون بلمعة، حواجب وبق بيتغيروا حسب الإحساس، والبق بيفتح مع الكلام."""
+    S = lambda v: v * s
+    wide = emotion in ("shocked", "scared")
+    ink, lip = (45, 30, 30), (110, 22, 40)
+    for side in (-1, 1):
+        ex, ey = fx + side * S(100), fy - S(50)
+        rw, rh = S(46) * (1.12 if wide else 1), S(54) * (1.12 if wide else 1)
+        if blink:
+            d.arc((ex - rw, ey - rh * 0.5, ex + rw, ey + rh * 0.5), 15, 165, fill=ink, width=S(8))
+        else:
+            d.ellipse((ex - rw, ey - rh, ex + rw, ey + rh), fill=(255, 255, 255), outline=ink, width=S(4))
+            ir = S(27) * (0.8 if wide else 1)
+            ix, iy = ex - side * S(5), ey + S(8)
+            d.ellipse((ix - ir, iy - ir, ix + ir, iy + ir), fill=(100, 62, 35))
+            pr = ir * 0.58
+            d.ellipse((ix - pr, iy - pr, ix + pr, iy + pr), fill=(18, 12, 12))
+            d.ellipse((ix - ir * 0.6, iy - ir * 0.75, ix - ir * 0.05, iy - ir * 0.2), fill=(255, 255, 255))
+            d.ellipse((ix + ir * 0.25, iy + ir * 0.25, ix + ir * 0.52, iy + ir * 0.52), fill=(255, 255, 255))
+        # الحواجب
+        din, dout = BROWS.get(emotion, BROWS["normal"])
+        base = ey - rh - S(16)
+        inner, outer = (ex - side * S(36), base + S(din)), (ex + side * S(36), base + S(dout))
+        d.line((outer[0], outer[1], inner[0], inner[1]), fill=ink, width=S(10))
+        for px, py in (inner, outer):
+            d.ellipse((px - S(5), py - S(5), px + S(5), py + S(5)), fill=ink)
+
+    # البق
+    mx, my, mw = fx, fy + S(88), S(58)
+    if mouth < 0.12:
+        if emotion in ("sad", "scared"):
+            d.arc((mx - mw * 0.7, my + S(8), mx + mw * 0.7, my + S(48)), 200, 340, fill=lip, width=S(8))
+        elif emotion == "shocked":
+            d.ellipse((mx - S(18), my, mx + S(18), my + S(30)), fill=lip)
+        elif emotion == "angry":
+            d.line((mx - mw * 0.6, my + S(20), mx + mw * 0.6, my + S(12)), fill=lip, width=S(8))
+        else:
+            d.arc((mx - mw * 0.7, my - S(22), mx + mw * 0.7, my + S(28)), 20, 160, fill=lip, width=S(8))
+        return
+    oh = S(18 + 85 * mouth)
+    if emotion in ("sad", "scared", "angry", "whisper"):
+        d.ellipse((mx - mw * 0.75, my, mx + mw * 0.75, my + oh), fill=lip)
+        d.ellipse((mx - mw * 0.4, my + oh * 0.55, mx + mw * 0.4, my + oh * 0.95), fill=(235, 100, 115))
+    elif emotion == "shocked":
+        d.ellipse((mx - mw * 0.55, my - S(5), mx + mw * 0.55, my + oh + S(10)), fill=lip)
+    else:   # بق مبتسم مفتوح بسنان
+        top = my - oh * 0.5
+        d.chord((mx - mw, top, mx + mw, my + oh), 0, 180, fill=lip)
+        cy = (top + my + oh) / 2
+        d.chord((mx - mw * 0.8, cy - S(6), mx + mw * 0.8, cy + S(22)), 0, 180, fill=(255, 255, 255))
+        d.ellipse((mx - mw * 0.45, my + oh * 0.55, mx + mw * 0.45, my + oh * 0.97), fill=(235, 100, 115))
+
+
+def draw_blob(color, mouth, blink, kind="round", emotion="normal"):
+    """شخصية كاملة بالحجم العادي (للتجربة والمعاينة)."""
+    from PIL import Image, ImageDraw
+    img, (fx, fy, s) = build_fruit_body(color, kind)
+    draw_face(ScaledDraw(ImageDraw.Draw(img), SS), fx, fy, s, mouth, blink, emotion)
+    return img.resize((img.width // SS, img.height // SS), Image.LANCZOS)
 
 
 class Sprite:
     def __init__(self, image=None, color=None, kind="round"):
         from PIL import Image
         self.color, self.cache, self.kind = color, {}, kind
-        first = image if image is not None else draw_blob(color, 0, False, self.kind)
-        scale = min(SPRITE_MAX_W / first.width, SPRITE_MAX_H / first.height) * RENDER_SCALE
-        self.w, self.h = max(1, int(first.width * scale)), max(1, int(first.height * scale))
+        self.body = self.face = None
+        if image is not None:
+            fw, fh = image.size
+        else:
+            self.body, self.face = build_fruit_body(color, kind)
+            fw, fh = self.body.width // SS, self.body.height // SS
+        scale = min(SPRITE_MAX_W / fw, SPRITE_MAX_H / fh) * RENDER_SCALE
+        self.w, self.h = max(1, int(fw * scale)), max(1, int(fh * scale))
         self.image = image.resize((self.w, self.h), Image.LANCZOS) if image is not None else None
-        del first
 
-    def get(self, mouth_level, blink):
-        from PIL import Image
+    def get(self, mouth_level, blink, emotion="normal"):
+        from PIL import Image, ImageDraw
         if self.image is not None:
             return self.image
-        key = (mouth_level, blink)
+        key = (mouth_level, blink, emotion)
         if key not in self.cache:
-            self.cache[key] = draw_blob(self.color, mouth_level / 4, blink, self.kind).resize(
-                (self.w, self.h), Image.LANCZOS)
+            img = self.body.copy()
+            fx, fy, s = self.face
+            draw_face(ScaledDraw(ImageDraw.Draw(img), SS), fx, fy, s, mouth_level / 4, blink, emotion)
+            self.cache[key] = img.resize((self.w, self.h), Image.LANCZOS)
         return self.cache[key]
 
 
@@ -1010,6 +1312,13 @@ def load_sprite(story, name):
 
 
 # ===================== 4) الصوت =====================
+# (تعديل السرعة %، تعديل طبقة الصوت Hz، الصوت العالي/الواطي %)
+EMOTIONS = {
+    "normal": (0, 0, 0), "angry": (10, 4, 10), "sad": (-12, -8, -10), "scared": (8, 10, -5),
+    "excited": (10, 12, 10), "whisper": (-8, -5, -35), "shocked": (5, 15, 5),
+}
+
+
 def voice_settings(story, speaker):
     if speaker == NARRATOR:
         return "ar-EG-ShakirNeural", "-5Hz", 5
@@ -1023,12 +1332,16 @@ def voice_settings(story, speaker):
     return voice, "+0Hz", 3
 
 
-def make_audio(text, path, voice, pitch, rate, retries=3):
+def make_audio(text, path, voice, pitch, rate, retries=3, emotion="normal"):
     import asyncio
     import edge_tts
+    d_rate, d_pitch, d_vol = EMOTIONS.get(emotion, EMOTIONS["normal"])
+    rate += d_rate
+    pitch = f"{int(re.sub(r'[^0-9+-]', '', pitch) or 0) + d_pitch:+d}Hz"
 
     async def run():
-        await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=pitch).save(path)
+        await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=pitch,
+                                   volume=f"{d_vol:+d}%").save(path)
 
     for attempt in range(1, retries + 1):
         try:
@@ -1208,7 +1521,7 @@ def make_base(scene, ep_label, color_idx, background=None):
 
 
 # ===================== 6) تجميع الفيديو =====================
-def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
+def render_scene(base, sprite, amps, mp3, seg_path, blink_offset, emotion="normal"):
     """يرسم كل فريم والشخصية بتتحرك مع الصوت، ويبعته لـ ffmpeg."""
     from PIL import Image
     cmd = [
@@ -1220,7 +1533,7 @@ def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
         "-threads", "1", "-x264-params", "rc-lookahead=0:ref=1",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
-        "-shortest", seg_path,
+        "-af", "apad", "-shortest", seg_path,   # apad: سكتة بعد الجملة لحد آخر الفيديو
     ]
     err_file = tempfile.TemporaryFile()
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
@@ -1231,7 +1544,7 @@ def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
             t = f / FPS
             mouth_level = min(4, int(a * 5))
             blink = (f + blink_offset) % (FPS * 3) < 4
-            src = sprite.get(mouth_level, blink)
+            src = sprite.get(mouth_level, blink, emotion)
             w2 = max(1, int(sprite.w * (1 - 0.035 * a)))
             h2 = max(1, int(sprite.h * (1 + 0.07 * a)))
             spr = src.resize((w2, h2), Image.BICUBIC)
@@ -1272,15 +1585,17 @@ def send_to_telegram(video_path, caption):
 
 # ===================== 7) الخطوات =====================
 def new_write_job():
-    return {"stage": "write", "max_words": 110, "attempt": 1, "extra_rate": 0}
+    return {"stage": "write", "min_words": int(TARGET_MIN * DEFAULT_WPS) - 8,
+            "max_words": int(TARGET_MAX * DEFAULT_WPS) - 8, "attempt": 1, "extra_rate": 0}
 
 
 def ep_label(story, n):
-    return f"{story['title']} - الحلقة {n} من {EPISODES_PER_STORY}"
+    return f"{story['title']} - الحلقة {n} من {story_len(story)}"
 
 
 def step_audio(story, job):
-    """يعمل أصوات كل المشاهد ويركنها كملف zip واحد. يرجّع المدة الكلية."""
+    """يعمل أصوات كل المشاهد، ويظبط السكتات عشان الحلقة تبقى بين 50 و 60 ثانية.
+    يرجّع ("ok" أو "short" أو "long"، مدة الحلقة، الكلمات في الثانية)."""
     tmp = tempfile.mkdtemp()
     try:
         buf, durations = io.BytesIO(), []
@@ -1288,18 +1603,34 @@ def step_audio(story, job):
             for i, sc in enumerate(job["scenes"]):
                 mp3 = os.path.join(tmp, f"s{i}.mp3")
                 voice, pitch, rate = voice_settings(story, sc["speaker"])
-                make_audio(sc["text"], mp3, voice, pitch, rate + job["extra_rate"])
+                make_audio(sc["text"], mp3, voice, pitch, rate + job["extra_rate"],
+                           emotion=sc.get("emotion", "normal"))
                 durations.append(media_duration(mp3))
                 z.write(mp3, f"s{i}.mp3")
-        total = sum(durations)
-        print(f"  مدة الصوت: {total:.1f} ثانية")
-        if total > MAX_SECONDS:
-            return total
+        speech = sum(durations)
+        words = sum(len(sc["text"].split()) for sc in job["scenes"])
+        wps = words / speech if speech else DEFAULT_WPS
+        k = len(durations)
+        max_pause = job.get("max_pause", MAX_PAUSE)
+
+        # السكتات: الافتراضي 0.3 ثانية، بتقل لو الحلقة طويلة وبتزيد لو قصيرة
+        pause = SCENE_PAUSE
+        if speech + k * pause > TARGET_MAX:
+            pause = max(0.0, (TARGET_MAX - speech) / k)
+        elif speech + k * pause < TARGET_MIN:
+            pause = min(max_pause, (TARGET_MIN + 1 - speech) / k)
+        total = speech + k * pause
+        print(f"  الكلام: {speech:.1f} ثانية ({words} كلمة) + سكتات {pause:.2f} = {total:.1f} ثانية")
+        if total > TARGET_MAX:
+            return "long", total, wps
+        if total < TARGET_MIN:
+            return "short", total, wps
         job["durations"] = durations
+        job["pauses"] = [pause] * k
         job["audio_ref"] = put_blob(f"ep{job['n']}_audio.zip", buf.getvalue(),
                                     f"أصوات الحلقة {job['n']}")
         job.update(stage="render", render_i=0, seg_refs=[])
-        return total
+        return "ok", total, wps
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1315,7 +1646,8 @@ def step_render(story, job):
         with zipfile.ZipFile(io.BytesIO(get_blob(job["audio_ref"]))) as z:
             with open(mp3, "wb") as f:
                 f.write(z.read(f"s{i}.mp3"))
-        n_frames = max(1, math.ceil(job["durations"][i] * FPS))
+        pause = (job.get("pauses") or [0.0] * len(job["scenes"]))[i]
+        n_frames = max(1, math.ceil((job["durations"][i] + pause) * FPS))
         amps = mouth_amplitudes(mp3, tmp, n_frames)
         background = load_background(story, sc.get("location", 0))
         base = make_base(sc, ep_label(story, job["n"]), sum(map(ord, story["title"])) + sc.get("location", 0),
@@ -1324,7 +1656,7 @@ def step_render(story, job):
         sprite = load_sprite(story, sc["speaker"])
         gc.collect()
         seg = os.path.join(tmp, "seg.mp4")
-        render_scene(base, sprite, amps, mp3, seg, blink_offset=i * 17)
+        render_scene(base, sprite, amps, mp3, seg, blink_offset=i * 17, emotion=sc.get("emotion", "normal"))
         del base, sprite, amps
         gc.collect()
         with open(seg, "rb") as f:
@@ -1355,9 +1687,12 @@ def step_publish(state, story, job):
         shutil.rmtree(tmp, ignore_errors=True)
 
     final = media_duration(EPISODE_FILE)
-    if final > 60:
+    if not (MIN_SECONDS <= final <= MAX_SECONDS):
         os.remove(EPISODE_FILE)
-        return f"الحلقة طلعت {final:.0f} ثانية (أطول من دقيقة)"
+        delete_blob(job.get("audio_ref"))
+        for ref in job.get("seg_refs", []):
+            delete_blob(ref)
+        return f"الحلقة طلعت {final:.1f} ثانية (لازم بين 50 و 60) - هبدأها من الأول"
     print(f"مدة الحلقة: {final:.1f} ثانية - برفع على تليجرام...")
     n = job["n"]
     caption = (f"🎬 {ep_label(story, n)}\n{job.get('title', '')}\n\n"
@@ -1374,7 +1709,7 @@ def step_publish(state, story, job):
         delete_blob(ref)
 
     story["summaries"].append(job.get("summary", ""))
-    if len(story["summaries"]) >= EPISODES_PER_STORY:
+    if len(story["summaries"]) >= story_len(story):
         state.setdefault("finished", []).append(story["title"])
         state["finished"] = state["finished"][-50:]
     state["last_post"] = time.time()
@@ -1388,8 +1723,12 @@ def run_one_step():
     story = state.get("story")
     finished = state.setdefault("finished", [])
     job = state.get("job")
+    if not job and story and is_old_story(story):
+        print(f"بقفل المسلسل القديم ({story['title']}) وببدأ مسلسل جديد...")
+        finished.append(story["title"])
+        story = None
     if not job:
-        if not story or len(story.get("summaries", [])) >= EPISODES_PER_STORY:
+        if not story or len(story.get("summaries", [])) >= story_len(story):
             job = {"stage": "new_story"}
         else:
             job = new_write_job()
@@ -1406,8 +1745,10 @@ def run_one_step():
 
     if stage == "new_story":
         print("بكتب مسلسل جديد...")
-        story = new_story(finished)
+        story = new_story(state)
         state["story"] = story
+        state["series_quota"] = max(0, int(state.get("series_quota", 0)) - 1)
+        state["pause_notified"] = False
         print("المسلسل:", story["title"])
         job = {"stage": "sprites", "sprite_i": 0}
 
@@ -1426,23 +1767,34 @@ def run_one_step():
 
     elif stage == "write":
         n = len(story["summaries"]) + 1
-        print(f"بكتب الحلقة {n} من {EPISODES_PER_STORY}...")
-        ep = generate_episode(story, n, job["max_words"])
+        for k, v in new_write_job().items():   # شغل قديم متسجل قبل التحديث
+            job.setdefault(k, v)
+        print(f"بكتب الحلقة {n} من {story_len(story)} ({job['min_words']}-{job['max_words']} كلمة)...")
+        ep = generate_episode(story, n, job["min_words"], job["max_words"])
         job.update(stage="audio", n=n, title=ep.get("episode_title", ""),
                    summary=ep.get("summary", ""), scenes=ep["scenes"])
 
     elif stage == "audio":
-        total = step_audio(story, job)
-        if job["stage"] == "audio":  # الصوت طلع أطول من اللازم
+        result, total, wps = step_audio(story, job)
+        if result != "ok":
+            # نحسب عدد الكلمات المناسب من سرعة الكلام الحقيقية
+            new_min, new_max = int(TARGET_MIN * wps) + 3, int(TARGET_MAX * wps) - 3
             if job["attempt"] < MAX_ATTEMPTS:
-                print(f"[{job['attempt']}/{MAX_ATTEMPTS}] الحلقة طلعت {total:.0f} ثانية - هكتبها أقصر")
+                print(f"[{job['attempt']}/{MAX_ATTEMPTS}] الحلقة طلعت {total:.0f} ثانية - "
+                      f"هكتبها تاني ({new_min}-{new_max} كلمة)")
                 job.update(stage="write", attempt=job["attempt"] + 1,
-                           max_words=int(job["max_words"] * 0.8))
-            elif job["extra_rate"] == 0:
-                print("بسرّع الصوت عشان تدخل في الدقيقة...")
-                job["extra_rate"] = 20
+                           min_words=new_min, max_words=max(new_min + 8, new_max))
+            elif result == "long" and job["extra_rate"] < 20:
+                job["extra_rate"] += 10
+                print(f"بسرّع الصوت {job['extra_rate']}% عشان ماتعديش الدقيقة...")
+            elif result == "short" and job["extra_rate"] > -20:
+                job["extra_rate"] -= 10
+                print(f"ببطّأ الصوت {-job['extra_rate']}% عشان توصل 50 ثانية...")
+            elif result == "short" and job.get("max_pause", MAX_PAUSE) < 2.5:
+                job["max_pause"] = 2.5
+                print("بطوّل السكتات بين الجمل عشان توصل 50 ثانية...")
             else:
-                error = f"الحلقة لسه أطول من دقيقة ({total:.0f} ثانية) - هبدأها من الأول"
+                error = f"مقدرتش أظبط الحلقة بين 50 و 60 ثانية ({total:.0f} ثانية) - هبدأها من الأول"
                 job = None
 
     elif stage == "render":
@@ -1462,6 +1814,165 @@ def run_one_step():
 
 
 # ===================== التشغيل =====================
+def is_old_story(story):
+    return (SKIP_OLD_STORY and not story.get("central_secret")
+            and len(story.get("summaries", [])) < story_len(story))
+
+
+def needs_new_story(state):
+    """هل الخطوة الجاية هي بداية مسلسل جديد؟"""
+    story = state.get("story")
+    if state.get("job"):
+        return False
+    return (not story or len(story.get("summaries", [])) >= story_len(story) or is_old_story(story))
+
+
+# ===================== لوحة التحكم في تليجرام =====================
+_update_offset = None
+_wake = False
+
+
+def admin_of(state):
+    return str(ADMIN_ID or state.get("admin_id") or "")
+
+
+def panel_keyboard():
+    return {"inline_keyboard": [
+        [{"text": "▶️ اشتغل على مسلسل كمان", "callback_data": "more"}],
+        [{"text": f"{n} مسلسلات", "callback_data": f"count:{n}"} for n in (2, 3, 5, 10)],
+        [{"text": "⏹ وقف بعد المسلسل الحالي", "callback_data": "stop"}],
+        [{"text": "🔄 تحديث الحالة", "callback_data": "status"}],
+    ]}
+
+
+def status_text(state, header=""):
+    lines = [header, ""] if header else []
+    story, job = state.get("story"), state.get("job")
+    quota = int(state.get("series_quota", 0))
+    if story and len(story.get("summaries", [])) < story_len(story):
+        lines.append(f"🎬 المسلسل الحالي: {story['title']}")
+        lines.append(f"📺 نزل {len(story['summaries'])} من {story_len(story)} حلقات")
+    else:
+        lines.append("🎬 مفيش مسلسل شغال دلوقتي")
+    lines.append(f"📦 مسلسلات جديدة مسموح أبدأها: {quota}")
+    if needs_new_story(state) and quota <= 0:
+        lines.append("⏸ واقف ومستني تدوس زرار")
+    elif job:
+        lines.append("⚙️ شغال على حلقة دلوقتي")
+    else:
+        wait = state.get("last_post", 0) + POST_EVERY_HOURS * 3600 - time.time()
+        lines.append(f"⏰ الحلقة الجاية بعد {max(0, wait) / 60:.0f} دقيقة تقريباً")
+    return "\n".join(lines)
+
+
+def tg_send(chat_id, text, keyboard=None):
+    data = {"chat_id": chat_id, "text": text}
+    if keyboard:
+        data["reply_markup"] = json.dumps(keyboard)
+    return tg_post("sendMessage", data=data, timeout=30)
+
+
+def handle_update(u):
+    global _wake
+    msg, cq = u.get("message"), u.get("callback_query")
+    if msg and (msg.get("text") or "").split("@")[0].strip() in ("/start", "/panel", "/status"):
+        uid, chat = str(msg["from"]["id"]), msg["chat"]["id"]
+        state = load_state()
+        if not admin_of(state):
+            state["admin_id"] = uid
+            tg_send(chat, "👑 انت بقيت صاحب البوت، والزراير هتشتغل معاك انت بس.")
+        if uid != admin_of(state):
+            tg_send(chat, "⛔ البوت ده ليه صاحب.")
+            return
+        if state.get("admin_chat") != chat or state.get("admin_id") != uid:
+            state["admin_chat"], state["admin_id"] = chat, uid
+            save_state(state)
+        tg_send(chat, status_text(state), panel_keyboard())
+    elif cq:
+        uid, data = str(cq["from"]["id"]), cq.get("data", "")
+        state = load_state()
+        if uid != admin_of(state):
+            tg_post("answerCallbackQuery", data={"callback_query_id": cq["id"], "text": "مش مسموح"}, retries=1)
+            return
+        quota, note = int(state.get("series_quota", 0)), "اتحدّثت"
+        if data == "more":
+            quota += 1
+            note = f"تمام، مسلسلات جديدة مسموح أبدأها: {quota}"
+        elif data.startswith("count:"):
+            quota = int(data.split(":")[1])
+            note = f"تمام، هعمل {quota} مسلسلات وبعدين أقف"
+        elif data == "stop":
+            quota = 0
+            note = "هكمّل المسلسل الحالي وأقف بعده"
+        if data != "status":
+            state["series_quota"], state["pause_notified"] = quota, False
+            save_state(state)
+            _wake = True
+        tg_post("answerCallbackQuery", data={"callback_query_id": cq["id"], "text": note}, retries=1)
+        try:
+            tg_post("editMessageText", data={
+                "chat_id": cq["message"]["chat"]["id"], "message_id": cq["message"]["message_id"],
+                "text": status_text(state), "reply_markup": json.dumps(panel_keyboard())}, retries=1)
+        except Exception:
+            pass   # الرسالة زي ما هي من غير تغيير
+
+
+def poll_updates(timeout):
+    """بيشوف لو حد داس زرار أو بعت أمر."""
+    global _update_offset
+    params = {"timeout": int(timeout), "allowed_updates": json.dumps(["message", "callback_query"])}
+    if _update_offset:
+        params["offset"] = _update_offset
+    try:
+        r = requests.get(f"{API}/getUpdates", params=params, timeout=timeout + 20)
+        if r.status_code == 409:
+            print("⚠️ في نسخة تانية من البوت شغالة بنفس التوكن، أو فيه webhook. الزراير مش هتشتغل.")
+            time.sleep(max(5, timeout))
+            return
+        r.raise_for_status()
+        updates = r.json().get("result", [])
+    except Exception as e:
+        print("  تعذر قراية رسايل تليجرام:", e)
+        time.sleep(min(10, max(1, timeout)))
+        return
+    for u in updates:
+        _update_offset = u["update_id"] + 1
+        try:
+            handle_update(u)
+        except Exception:
+            traceback.print_exc()
+
+
+def wait_and_poll(seconds):
+    """بيستنى، وفي نفس الوقت بيرد على الزراير. بيصحى بدري لو الأوامر اتغيرت."""
+    global _wake
+    _wake = False
+    end = time.time() + seconds
+    while not _wake:
+        left = end - time.time()
+        if left <= 0:
+            return
+        if left < 1:
+            time.sleep(left)
+            return
+        poll_updates(min(50, left))
+
+
+def notify_pause(state):
+    if state.get("pause_notified"):
+        return
+    chat = state.get("admin_chat")
+    if chat:
+        try:
+            tg_send(chat, status_text(state, "✅ المسلسل خلص، ومستني أمرك عشان أبدأ اللي بعده."),
+                    panel_keyboard())
+        except Exception as e:
+            print("تعذر إرسال لوحة التحكم:", e)
+    print("⏸ البوت واقف ومستني زرار. ابعت /start للبوت في الخاص لو لوحة التحكم مش عندك.")
+    state["pause_notified"] = True
+    save_state(state)
+
+
 def run_step_process():
     """يشغّل خطوة واحدة في عملية بايثون جديدة، ويرجّع كود الخروج."""
     rc = subprocess.run([sys.executable, os.path.abspath(__file__), "--step"]).returncode
@@ -1487,33 +1998,38 @@ def main():
                 return
 
     interval = POST_EVERY_HOURS * 3600
-    print(f"البوت شغال - حلقة كل {POST_EVERY_HOURS:g} ساعة")
+    print(f"البوت شغال - حلقة كل {POST_EVERY_HOURS:g} ساعة. ابعت /start للبوت في الخاص عشان لوحة التحكم.")
     fails = 0
     while True:
         try:
             state = load_state()
+            if needs_new_story(state) and int(state.get("series_quota", 0)) <= 0:
+                notify_pause(state)
+                wait_and_poll(3600)
+                continue
+            if not state.get("job"):
+                wait = state.get("last_post", 0) + interval - time.time()
+                if wait > 0:
+                    print(f"الحلقة الجاية بعد {wait / 60:.0f} دقيقة")
+                    wait_and_poll(min(wait, 3600))
+                    continue
         except Exception:
             traceback.print_exc()
             time.sleep(60)
             continue
-        if not state.get("job"):
-            wait = state.get("last_post", 0) + interval - time.time()
-            if wait > 0:
-                print(f"الحلقة الجاية بعد {wait / 60:.0f} دقيقة")
-                time.sleep(min(wait, 3600))
-                continue
         del state
-        if run_step_process() == 0:
+        rc = run_step_process()
+        poll_updates(1)   # نرد على الزراير بين الخطوات
+        if rc == 0:
             fails = 0
-            time.sleep(2)
             continue
         fails += 1
         if fails >= 3:
             print(f"فشلت 3 مرات ورا بعض - هستنى {RETRY_AFTER_ERROR_MIN:g} دقيقة")
-            time.sleep(RETRY_AFTER_ERROR_MIN * 60)
+            wait_and_poll(RETRY_AFTER_ERROR_MIN * 60)
             fails = 0
         else:
-            time.sleep(30)
+            wait_and_poll(30)
 
 
 if __name__ == "__main__":
