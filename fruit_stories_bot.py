@@ -649,8 +649,13 @@ def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
         FFMPEG, "-y", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
         "-r", str(FPS), "-i", "-", "-i", mp3,
-        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", seg_path,
+        # إعدادات خفيفة على الرامات (ultrafast + thread واحد + من غير lookahead)
+        # والفيديو بيفضل بأبعاد الشورت 1080x1920
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+        "-threads", "1", "-x264-params", "rc-lookahead=0:ref=1",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+        "-shortest", seg_path,
     ]
     err_file = tempfile.TemporaryFile()
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
@@ -687,7 +692,7 @@ def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
         err_file.seek(0)
         details = err_file.read().decode("utf-8", "ignore")[-500:]
         err_file.close()
-        raise RuntimeError(f"ffmpeg فشل في تجميع المشهد:\n{details}")
+        raise RuntimeError(f"ffmpeg فشل في تجميع المشهد (code {proc.returncode}):\n{details}")
     err_file.close()
 
 
