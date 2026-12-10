@@ -10,75 +10,123 @@ Gemini (القصة والحلقات) -> Pollinations (رسم الشخصيات) -
 
 الذاكرة: حالة المسلسل (الشخصيات + ملخصات الحلقات) ملف JSON مثبّت (pinned) في جروب تليجرام تاني.
 
+التشغيل:
+  البوت بيفضل شغال على طول، وبينزل حلقة كل POST_EVERY_HOURS ساعة (افتراضي 6).
+  لو السيرفر عمل ريستارت مش هينزل حلقة زيادة، لأنه بيفتكر وقت آخر حلقة.
+  لو عايز يشتغل مرة واحدة ويقفل (زي cron): RUN_ONCE=1
+
 التثبيت:
     pip install -r requirements.txt
-    + ffmpeg (ومعاه ffprobe) + الخط Cairo-Bold.ttf جنب الملف
+    (لازم requirements.txt يكون فيه imageio-ffmpeg عشان لو السيرفر مفيهوش ffmpeg)
+    + الخط Cairo-Bold.ttf جنب الملف
 
 إعداد جروب التخزين:
     1) اعمل جروب/قناة خاصة جديدة، وضيف البوت أدمن بصلاحية "تثبيت الرسايل" (Pin messages).
     2) هات الـ chat_id بتاعه (بيبدأ بـ -100) وحطه في STORAGE_CHAT_ID.
     لو سبت STORAGE_CHAT_ID فاضي، الحالة والصور بتتحفظ على الجهاز (للتجربة بس).
-""[span_4](start_span)"[span_4](end_span)
+"""
 
-import array[span_5](start_span)[span_5](end_span)
-import asyncio[span_6](start_span)[span_6](end_span)
-import hashlib[span_7](start_span)[span_7](end_span)
-import io[span_8](start_span)[span_8](end_span)
-import json[span_9](start_span)[span_9](end_span)
-import math[span_10](start_span)[span_10](end_span)
-import os[span_11](start_span)[span_11](end_span)
-import random[span_12](start_span)[span_12](end_span)
-import re[span_13](start_span)[span_13](end_span)
-import shutil[span_14](start_span)[span_14](end_span)
-import subprocess[span_15](start_span)[span_15](end_span)
-import tempfile[span_16](start_span)[span_16](end_span)
-import time[span_17](start_span)[span_17](end_span)
-import wave[span_18](start_span)[span_18](end_span)
-from urllib.parse import quote[span_19](start_span)[span_19](end_span)
+import array
+import asyncio
+import hashlib
+import io
+import json
+import math
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import wave
+from urllib.parse import quote
 
-import arabic_reshaper[span_20](start_span)[span_20](end_span)
-import edge_tts[span_21](start_span)[span_21](end_span)
-import requests[span_22](start_span)[span_22](end_span)
-from bidi.algorithm import get_display[span_23](start_span)[span_23](end_span)
-from google import genai[span_24](start_span)[span_24](end_span)
-from google.genai import types[span_25](start_span)[span_25](end_span)
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat[span_26](start_span)[span_26](end_span)
+import arabic_reshaper
+import edge_tts
+import requests
+from bidi.algorithm import get_display
+from google import genai
+from google.genai import types
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat
 
 # ===================== الإعدادات =====================
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "حط_المفتاح_هنا")[span_27](start_span)[span_27](end_span)
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "حط_توكن_البوت_هنا")[span_28](start_span)[span_28](end_span)
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "حط_ايدي_جروب_الفيديوهات_هنا")[span_29](start_span)[span_29](end_span)
-STORAGE_CHAT_ID = os.getenv("STORAGE_CHAT_ID", "")  # جروب الذاكرة (اختياري للتجربة)[span_30](start_span)[span_30](end_span)
-USE_AI_IMAGES = os.getenv("USE_AI_IMAGES", "1") == "1"  # 0 = شخصيات مرسومة بالكود بس[span_31](start_span)[span_31](end_span)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "حط_المفتاح_هنا")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "حط_توكن_البوت_هنا")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "حط_ايدي_جروب_الفيديوهات_هنا")
+STORAGE_CHAT_ID = os.getenv("STORAGE_CHAT_ID", "")  # جروب الذاكرة (اختياري للتجربة)
+USE_AI_IMAGES = os.getenv("USE_AI_IMAGES", "1") == "1"  # 0 = شخصيات مرسومة بالكود بس
+
+RUN_ONCE = os.getenv("RUN_ONCE", "0") == "1"          # 1 = حلقة واحدة وبعدين يقفل
+POST_EVERY_HOURS = float(os.getenv("POST_EVERY_HOURS", "6"))
+RETRY_AFTER_ERROR_MIN = float(os.getenv("RETRY_AFTER_ERROR_MIN", "20"))
 
 # موديلات Gemini مرتبة من الأحسن للأقل. البوت بيجرب الأول، ولو فشل (مش موجود / الكوتا خلصت / السيرفر واقع)
 # بينزل للي بعده لحد ما واحد يشتغل. تقدر تغيّر الترتيب من متغير GEMINI_MODELS (أسماء بينها فاصلة).
 GEMINI_MODELS = [m.strip() for m in os.getenv(
     "GEMINI_MODELS",
     "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.8-flash",
-).split(",") if m.strip()][span_32](start_span)[span_32](end_span)[span_33](start_span)[span_33](end_span)
-_dead_models = set()   # موديلات فشلت في التشغيل ده، منجربهاش تاني[span_34](start_span)[span_34](end_span)
-FONT_PATH = "Cairo-Bold.ttf[span_35](start_span)"[span_35](end_span)
-LOCAL_STATE_FILE = "story_state.json[span_36](start_span)"[span_36](end_span)
-SPRITE_DIR = "sprites[span_37](start_span)"[span_37](end_span)
-EPISODES_PER_STORY = 10[span_38](start_span)[span_38](end_span)
+).split(",") if m.strip()]
+_dead_models = set()   # موديلات فشلت في التشغيل ده، منجربهاش تاني
 
-MAX_SECONDS = 58.0   # حد أمان تحت الدقيقة[span_39](start_span)[span_39](end_span)
-MAX_ATTEMPTS = 3[span_40](start_span)[span_40](end_span)
-FPS = 30[span_41](start_span)[span_41](end_span)
-W, H = 1080, 1920[span_42](start_span)[span_42](end_span)
-SPRITE_BOTTOM = 1080          # أرضية الشخصية[span_43](start_span)[span_43](end_span)
-SPRITE_MAX_W, SPRITE_MAX_H = 800, 760[span_44](start_span)[span_44](end_span)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+FONT_PATH = os.path.join(BASE_DIR, "Cairo-Bold.ttf")
+LOCAL_STATE_FILE = os.path.join(BASE_DIR, "story_state.json")
+SPRITE_DIR = os.path.join(BASE_DIR, "sprites")
+EPISODE_FILE = os.path.join(BASE_DIR, "episode.mp4")
+EPISODES_PER_STORY = 10
+
+MAX_SECONDS = 58.0   # حد أمان تحت الدقيقة
+MAX_ATTEMPTS = 3
+FPS = 30
+W, H = 1080, 1920
+SPRITE_BOTTOM = 1080          # أرضية الشخصية
+SPRITE_MAX_W, SPRITE_MAX_H = 800, 760
 COLORS = [
     ((20, 30, 70), (60, 20, 90)),
     ((10, 60, 70), (20, 20, 50)),
     ((90, 30, 30), (30, 10, 40)),
     ((20, 70, 40), (10, 30, 60)),
     ((80, 50, 10), (40, 10, 30)),
-][span_45](start_span)[span_45](end_span)
+]
 
-NARRATOR = "الراوي[span_46](start_span)"[span_46](end_span)
-API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}[span_47](start_span)"[span_47](end_span)
+NARRATOR = "الراوي"
+API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
+FFMPEG = None  # بيتحدد في check_setup()
+
+
+# ===================== 0) فحص الإعدادات =====================
+def find_ffmpeg():
+    path = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")
+    if path:
+        return path
+    try:
+        import imageio_ffmpeg  # pip install imageio-ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def check_setup():
+    global FFMPEG
+    problems = []
+    FFMPEG = find_ffmpeg()
+    if not FFMPEG:
+        problems.append("ffmpeg مش موجود. ضيف السطر imageio-ffmpeg في requirements.txt")
+    if not os.path.exists(FONT_PATH):
+        problems.append(f"الخط مش موجود: {FONT_PATH} (ارفع Cairo-Bold.ttf جنب الملف)")
+    for name, value in (("GEMINI_API_KEY", GEMINI_API_KEY),
+                        ("TELEGRAM_BOT_TOKEN", TELEGRAM_BOT_TOKEN),
+                        ("TELEGRAM_CHAT_ID", TELEGRAM_CHAT_ID)):
+        if not value or value.startswith("حط_"):
+            problems.append(f"{name} لسه ماتحطش")
+    if problems:
+        print("❌ في مشاكل في الإعداد:\n- " + "\n- ".join(problems))
+        sys.exit(1)
+    print("ffmpeg:", FFMPEG)
+
 
 # ===================== 1) كتابة القصة والحلقات =====================
 STORY_PROMPT = """
@@ -102,7 +150,7 @@ STORY_PROMPT = """
                    "gender": "male أو female", "age": "child أو adult أو elder",
                    "role": "دورها في القصة", "personality": "طباعها"}}],
   "outline": ["ملخص أحداث الحلقة 1", "ملخص الحلقة 2", "... لحد الحلقة {n}"]}}
-""[span_48](start_span)[span_49](start_span)"[span_48](end_span)[span_49](end_span)
+"""
 
 EPISODE_PROMPT = """
 انت كاتب دراما مصري. بنكتب مسلسل فواكه من {n_total} حلقات بالعامية المصرية.
@@ -127,18 +175,19 @@ EPISODE_PROMPT = """
 {{"episode_title": "عنوان الحلقة",
   "scenes": [{{"speaker": "الاسم", "text": "الجملة"}}],
   "summary": "ملخص 2 لـ 3 جمل بالأحداث المهمة اللي حصلت في الحلقة دي (للذاكرة)"}}
-""[span_50](start_span)"[span_50](end_span)
+"""
 
 
 def parse_json(text):
     text = text.strip()
+    text = re.sub(r"^```(?:json)?|```$", "", text).strip()
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
             raise ValueError(f"الرد مش JSON:\n{text[:300]}")
-        return json.loads(match.group(0))[span_51](start_span)[span_51](end_span)
+        return json.loads(match.group(0))
 
 
 def ask_json(prompt):
@@ -157,6 +206,8 @@ def ask_json(prompt):
                 ),
             )
             data = parse_json(resp.text or "")
+            if not isinstance(data, dict):
+                raise ValueError("الرد مش object")
             print(f"  (الموديل: {model})")
             return data
         except Exception as e:  # أي فشل: ننزل للموديل اللي بعده
@@ -167,7 +218,8 @@ def ask_json(prompt):
             if any(code in str(e) for code in ("404", "NOT_FOUND", "403", "PERMISSION_DENIED")):
                 _dead_models.add(model)
             time.sleep(1)
-    raise RuntimeError("كل موديلات Gemini فشلت:\n" + "\n".join(errors))[span_52](start_span)[span_52](end_span)
+    _dead_models.clear()  # المرة الجاية نجرب الكل من الأول
+    raise RuntimeError("كل موديلات Gemini فشلت:\n" + "\n".join(errors))
 
 
 def new_story(finished_titles):
@@ -175,6 +227,11 @@ def new_story(finished_titles):
     story = ask_json(STORY_PROMPT.format(n=EPISODES_PER_STORY, used=used))
     if not story.get("characters") or len(story.get("outline", [])) < EPISODES_PER_STORY:
         raise ValueError("القصة ناقصة (شخصيات أو حلقات)")
+    story["title"] = (story.get("title") or "مسلسل الفواكه").strip()
+    story["characters"] = [c for c in story["characters"]
+                           if isinstance(c, dict) and (c.get("name") or "").strip()]
+    for c in story["characters"]:
+        c["name"] = c["name"].strip()
     narrator = story.pop("narrator_character", None) or {
         "image_prompt": "a wise old cartoon pear storyteller wearing small glasses",
         "color": "#9acd32", "gender": "male", "age": "elder",
@@ -183,7 +240,7 @@ def new_story(finished_titles):
     story["characters"].append(narrator)
     story["outline"] = story["outline"][:EPISODES_PER_STORY]
     story["summaries"] = []
-    return story[span_53](start_span)[span_53](end_span)
+    return story
 
 
 def generate_episode(story, n, max_words):
@@ -208,8 +265,10 @@ def generate_episode(story, n, max_words):
     names = {c["name"] for c in story["characters"]}
     scenes = []
     for s in ep.get("scenes", []):
+        if not isinstance(s, dict):
+            continue
         text = (s.get("text") or "").strip()
-        speaker = s.get("speaker", NARRATOR)
+        speaker = (s.get("speaker") or NARRATOR).strip()
         if speaker not in names:
             speaker = NARRATOR
         if text:
@@ -217,7 +276,7 @@ def generate_episode(story, n, max_words):
     if not scenes:
         raise ValueError("الحلقة فاضية")
     ep["scenes"] = scenes
-    return ep[span_54](start_span)[span_54](end_span)
+    return ep
 
 
 # ===================== 2) تليجرام: الذاكرة والملفات =====================
@@ -231,7 +290,7 @@ def tg_get(method, params=None, timeout=60, retries=3):
             if attempt == retries:
                 raise
             print(f"  بطء/فشل في الاتصال بتليجرام ({method})، محاولة {attempt}/{retries}...: {e}")
-            time.sleep(2 * attempt)[span_55](start_span)[span_55](end_span)
+            time.sleep(2 * attempt)
 
 
 def tg_upload_document(chat_id, filename, raw, caption=""):
@@ -242,7 +301,7 @@ def tg_upload_document(chat_id, filename, raw, caption=""):
         timeout=120,
     )
     r.raise_for_status()
-    return r.json()["result"][span_56](start_span)[span_56](end_span)
+    return r.json()["result"]
 
 
 def tg_download(file_id):
@@ -252,7 +311,7 @@ def tg_download(file_id):
         f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_path}", timeout=120
     )
     data.raise_for_status()
-    return data.content[span_57](start_span)[span_57](end_span)[span_58](start_span)[span_58](end_span)
+    return data.content
 
 
 def load_state():
@@ -266,7 +325,7 @@ def load_state():
     if os.path.exists(LOCAL_STATE_FILE):
         with open(LOCAL_STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
-    return {}[span_59](start_span)[span_59](end_span)[span_60](start_span)[span_60](end_span)
+    return {}
 
 
 def save_state(state):
@@ -282,18 +341,18 @@ def save_state(state):
               "disable_notification": True},
         timeout=30,
     )
-    p.raise_for_status()  # آخر رسالة مثبّتة هي اللي بتتقري المرة الجاية[span_61](start_span)[span_61](end_span)
+    p.raise_for_status()  # آخر رسالة مثبّتة هي اللي بتتقري المرة الجاية
 
 
 # ===================== 3) رسم الشخصيات =====================
 def story_slug(story):
-    return hashlib.md5(story["title"].encode("utf-8")).hexdigest()[:8][span_62](start_span)[span_62](end_span)
+    return hashlib.md5(story["title"].encode("utf-8")).hexdigest()[:8]
 
 
 def sprite_path(story, index):
     folder = os.path.join(SPRITE_DIR, story_slug(story))
     os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, f"{index}.png")[span_63](start_span)[span_63](end_span)
+    return os.path.join(folder, f"{index}.png")
 
 
 def remove_white_background(img):
@@ -317,7 +376,7 @@ def remove_white_background(img):
     out = img.convert("RGBA")
     out.putalpha(alpha)
     bbox = alpha.getbbox()
-    return out.crop(bbox) if bbox else None[span_64](start_span)[span_64](end_span)
+    return out.crop(bbox) if bbox else None
 
 
 def generate_ai_sprite(character):
@@ -340,7 +399,7 @@ def generate_ai_sprite(character):
         except Exception as e:
             print("  تعذر توليد الصورة:", e)
         time.sleep(3)
-    return None[span_65](start_span)[span_65](end_span)
+    return None
 
 
 def create_sprites(story):
@@ -355,12 +414,15 @@ def create_sprites(story):
         img.save(path)
         c["art"] = "image"
         if STORAGE_CHAT_ID:
-            buf = io.BytesIO()
-            img.save(buf, "PNG")
-            msg = tg_upload_document(STORAGE_CHAT_ID, f"{story_slug(story)}_{i}.png", buf.getvalue(),
-                                     f"{story['title']} - {c['name']}")
-            c["sprite_file_id"] = msg["document"]["file_id"]
-        time.sleep(2)[span_66](start_span)[span_66](end_span)
+            try:
+                buf = io.BytesIO()
+                img.save(buf, "PNG")
+                msg = tg_upload_document(STORAGE_CHAT_ID, f"{story_slug(story)}_{i}.png",
+                                         buf.getvalue(), f"{story['title']} - {c['name']}")
+                c["sprite_file_id"] = msg["document"]["file_id"]
+            except Exception as e:
+                print("  تعذر رفع الصورة لجروب التخزين:", e)
+        time.sleep(2)
 
 
 def hex_rgb(value):
@@ -368,7 +430,7 @@ def hex_rgb(value):
     if not m:
         return (230, 70, 90)
     h = m.group(1)
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))[span_67](start_span)[span_67](end_span)
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def draw_blob(color, mouth, blink):
@@ -398,15 +460,17 @@ def draw_blob(color, mouth, blink):
     d.ellipse((260, 470, 380, 470 + mh), fill=(120, 20, 40))
     if mouth > 0.3:
         d.ellipse((285, 470 + mh - 32, 355, 470 + mh), fill=(230, 90, 100))
-    return img[span_68](start_span)[span_68](end_span)
+    return img
 
 
 class Sprite:
     def __init__(self, image=None, color=None):
-        self.image, self.color, self.cache = image, color, {}
-        first = self.get(0, False)
+        self.color, self.cache = color, {}
+        first = image if image is not None else draw_blob(color, 0, False)
         scale = min(SPRITE_MAX_W / first.width, SPRITE_MAX_H / first.height)
         self.w, self.h = int(first.width * scale), int(first.height * scale)
+        # بنصغّر الصورة مرة واحدة بدل ما نصغّر الصورة الكبيرة في كل فريم
+        self.image = image.resize((self.w, self.h), Image.LANCZOS) if image is not None else None
 
     def get(self, mouth_level, blink):
         if self.image is not None:
@@ -414,7 +478,7 @@ class Sprite:
         key = (mouth_level, blink)
         if key not in self.cache:
             self.cache[key] = draw_blob(self.color, mouth_level / 4, blink)
-        return self.cache[key][span_69](start_span)[span_69](end_span)
+        return self.cache[key]
 
 
 def load_sprites(story):
@@ -432,7 +496,7 @@ def load_sprites(story):
             except Exception as e:
                 print("تعذر تحميل صورة", c["name"], e)
         sprites[c["name"]] = Sprite(image=image, color=c.get("color"))
-    return sprites[span_70](start_span)[span_70](end_span)
+    return sprites
 
 
 # ===================== 4) الصوت =====================
@@ -447,26 +511,44 @@ def voice_settings(story, speaker):
         return voice, "+35Hz", 8
     if age == "elder":
         return voice, "-15Hz", -5
-    return voice, "+0Hz", 3[span_71](start_span)[span_71](end_span)
+    return voice, "+0Hz", 3
 
 
-async def make_audio(text, path, voice, pitch, rate):
-    await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=pitch).save(path)[span_72](start_span)[span_72](end_span)
+async def _make_audio(text, path, voice, pitch, rate):
+    await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=pitch).save(path)
 
 
-def audio_duration(path):
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", path],
-        check=True, capture_output=True, text=True,
-    )
-    return float(out.stdout.strip())[span_73](start_span)[span_73](end_span)
+def make_audio(text, path, voice, pitch, rate, retries=3):
+    for attempt in range(1, retries + 1):
+        try:
+            asyncio.run(_make_audio(text, path, voice, pitch, rate))
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                return
+            raise RuntimeError("ملف الصوت فاضي")
+        except Exception as e:
+            if attempt == retries:
+                raise
+            print(f"  edge-tts فشل ({attempt}/{retries}): {e}")
+            time.sleep(3 * attempt)
+
+
+def media_duration(path):
+    """مدة الملف بالثواني باستخدام ffmpeg بس (من غير ffprobe)."""
+    out = subprocess.run([FFMPEG, "-hide_banner", "-i", path, "-vn", "-f", "null", "-"],
+                         capture_output=True, text=True)
+    times = re.findall(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)", out.stderr)
+    if not times:
+        times = re.findall(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", out.stderr)
+    if not times:
+        raise RuntimeError(f"مش قادر أعرف مدة {path}:\n{out.stderr[-400:]}")
+    h, m, s = times[-1]
+    return int(h) * 3600 + int(m) * 60 + float(s)
 
 
 def mouth_amplitudes(mp3, tmp, n_frames):
     """قيمة من 0 لـ 1 لكل فريم، حسب علو الصوت (بتحرّك الشخصية مع الكلام)."""
     wav_path = os.path.join(tmp, "amp.wav")
-    subprocess.run(["ffmpeg", "-y", "-i", mp3, "-ac", "1", "-ar", "16000", wav_path],
+    subprocess.run([FFMPEG, "-y", "-i", mp3, "-ac", "1", "-ar", "16000", wav_path],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with wave.open(wav_path, "rb") as wf:
         samples = array.array("h")
@@ -483,12 +565,12 @@ def mouth_amplitudes(mp3, tmp, n_frames):
         a = 0.0 if a < 0.08 else a
         smooth = 0.5 * smooth + 0.5 * a
         out.append(smooth)
-    return out[span_74](start_span)[span_74](end_span)
+    return out
 
 
 # ===================== 5) الخلفية والنص =====================
 def ar(text):
-    return get_display(arabic_reshaper.reshape(text))[span_75](start_span)[span_75](end_span)
+    return get_display(arabic_reshaper.reshape(text))
 
 
 def wrap_text(text, font, max_width, draw):
@@ -503,7 +585,7 @@ def wrap_text(text, font, max_width, draw):
             current = word
     if current:
         lines.append(current)
-    return lines[span_76](start_span)[span_76](end_span)
+    return lines
 
 
 def gradient_background(index):
@@ -514,14 +596,24 @@ def gradient_background(index):
         t = y / H
         color = tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
         draw.line([(0, y), (W, y)], fill=color)
-    return img[span_77](start_span)[span_77](end_span)
+    return img
 
 
 def draw_centered(draw, text, font, y, fill):
     shaped = ar(text)
     x = (W - draw.textlength(shaped, font=font)) / 2
     draw.text((x + 4, y + 4), shaped, font=font, fill=(0, 0, 0))
-    draw.text((x, y), shaped, font=font, fill=fill)[span_78](start_span)[span_78](end_span)
+    draw.text((x, y), shaped, font=font, fill=fill)
+
+
+def fit_font(draw, text, size, min_size=30):
+    """يصغّر الخط لو السطر أعرض من الشاشة (عشان العنوان الطويل مايتقصش)."""
+    while size > min_size:
+        font = ImageFont.truetype(FONT_PATH, size)
+        if draw.textlength(ar(text), font=font) <= W - 80:
+            return font
+        size -= 4
+    return ImageFont.truetype(FONT_PATH, min_size)
 
 
 def make_base(scene, ep_label, color_idx):
@@ -533,30 +625,37 @@ def make_base(scene, ep_label, color_idx):
     img = Image.alpha_composite(img, shadow).convert("RGB")
     draw = ImageDraw.Draw(img)
 
-    draw_centered(draw, ep_label, ImageFont.truetype(FONT_PATH, 52), 120, (255, 215, 120))
-    draw_centered(draw, scene["speaker"], ImageFont.truetype(FONT_PATH, 68), 1110, (255, 215, 120))
+    draw_centered(draw, ep_label, fit_font(draw, ep_label, 52), 120, (255, 215, 120))
+    draw_centered(draw, scene["speaker"], fit_font(draw, scene["speaker"], 68), 1110, (255, 215, 120))
 
     font = ImageFont.truetype(FONT_PATH, 64)
     lines = wrap_text(scene["text"], font, W - 160, draw)
     line_h = 105
+    if len(lines) > 6:  # نص طويل: نصغّر الخط عشان مايخرجش برة الشاشة
+        font = ImageFont.truetype(FONT_PATH, 50)
+        lines = wrap_text(scene["text"], font, W - 160, draw)
+        line_h = 82
     y = 1230 + max(0, (600 - line_h * len(lines)) // 2)
     for line in lines:
         draw_centered(draw, line, font, y, (255, 255, 255))
         y += line_h
-    return img[span_79](start_span)[span_79](end_span)
+    return img
 
 
 # ===================== 6) تجميع الفيديو =====================
 def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
     """يرسم كل فريم والشخصية بتتحرك مع الصوت، ويبعته لـ ffmpeg."""
     cmd = [
-        "ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+        FFMPEG, "-y", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
         "-r", str(FPS), "-i", "-", "-i", mp3,
         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", seg_path,
     ]
+    err_file = tempfile.TemporaryFile()
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.DEVNULL, stderr=err_file)
+    broken = False
     try:
         for f, a in enumerate(amps):
             t = f / FPS
@@ -573,12 +672,23 @@ def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
             y = int(SPRITE_BOTTOM - spr.height + bob)
             frame = base.copy()
             frame.paste(spr, (x, y), spr)
-            proc.stdin.write(frame.tobytes())
+            try:
+                proc.stdin.write(frame.tobytes())
+            except (BrokenPipeError, OSError):
+                broken = True
+                break
     finally:
-        proc.stdin.close()
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
         proc.wait()
-    if proc.returncode != 0:
-        raise RuntimeError("ffmpeg فشل في تجميع المشهد")[span_80](start_span)[span_80](end_span)
+    if proc.returncode != 0 or broken:
+        err_file.seek(0)
+        details = err_file.read().decode("utf-8", "ignore")[-500:]
+        err_file.close()
+        raise RuntimeError(f"ffmpeg فشل في تجميع المشهد:\n{details}")
+    err_file.close()
 
 
 def build_video(story, sprites, ep, n, out_path, extra_rate=0):
@@ -589,9 +699,9 @@ def build_video(story, sprites, ep, n, out_path, extra_rate=0):
         for i, scene in enumerate(ep["scenes"]):
             mp3 = os.path.join(tmp, f"s{i}.mp3")
             voice, pitch, rate = voice_settings(story, scene["speaker"])
-            asyncio.run(make_audio(scene["text"], mp3, voice, pitch, rate + extra_rate))
+            make_audio(scene["text"], mp3, voice, pitch, rate + extra_rate)
             audios.append(mp3)
-            durations.append(audio_duration(mp3))
+            durations.append(media_duration(mp3))
         total = sum(durations)
         if total > MAX_SECONDS:
             return False, total
@@ -610,64 +720,73 @@ def build_video(story, sprites, ep, n, out_path, extra_rate=0):
             segments.append(seg)
 
         list_file = os.path.join(tmp, "list.txt")
-        with open(list_file, "w") as f:
+        with open(list_file, "w", encoding="utf-8") as f:
             for seg in segments:
                 f.write(f"file '{seg}'\n")
-        subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_file,
-                        "-c", "copy", out_path],
+        subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", list_file,
+                        "-c", "copy", "-movflags", "+faststart", out_path],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-        final = audio_duration(out_path)
+        final = media_duration(out_path)
         if final > 60:
             os.remove(out_path)
             return False, final
         return True, final
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)[span_81](start_span)[span_81](end_span)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ===================== 7) تليجرام: إرسال الفيديو =====================
 def send_to_telegram(video_path, caption):
-    with open(video_path, "rb") as f:
-        r = requests.post(
-            f"{API}/sendVideo",
-            data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1000],
-                  "supports_streaming": True},
-            files={"video": f},
-            timeout=300,
-        )
-    r.raise_for_status()[span_82](start_span)[span_82](end_span)
+    for attempt in range(1, 4):
+        try:
+            with open(video_path, "rb") as f:
+                r = requests.post(
+                    f"{API}/sendVideo",
+                    data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1000],
+                          "supports_streaming": True, "width": W, "height": H},
+                    files={"video": f},
+                    timeout=300,
+                )
+            r.raise_for_status()
+            return
+        except requests.exceptions.RequestException as e:
+            if attempt == 3:
+                raise
+            print(f"  فشل رفع الفيديو ({attempt}/3): {e}")
+            time.sleep(10 * attempt)
 
 
 # ===================== التشغيل =====================
-def main():
-    state = load_state()
+def post_episode(state):
     story = state.get("story")
     finished = state.get("finished", [])
 
-    if not story or len(story["summaries"]) >= EPISODES_PER_STORY:
+    if not story or len(story.get("summaries", [])) >= EPISODES_PER_STORY:
         print("بكتب مسلسل جديد...")
         story = new_story(finished)
         print("المسلسل:", story["title"])
         create_sprites(story)
+        # نحفظ المسلسل الجديد فوراً، عشان لو الحلقة فشلت مانعملش مسلسل جديد كل مرة
+        state = {"story": story, "finished": finished[-50:], "last_post": state.get("last_post", 0)}
+        save_state(state)
 
     sprites = load_sprites(story)
     n = len(story["summaries"]) + 1
     print(f"بكتب الحلقة {n} من {EPISODES_PER_STORY}...")
 
-    out = "episode.mp4"
     max_words = 110
     ep, ok, length = None, False, 0.0
     for attempt in range(1, MAX_ATTEMPTS + 1):
         ep = generate_episode(story, n, max_words)
-        ok, length = build_video(story, sprites, ep, n, out)
+        ok, length = build_video(story, sprites, ep, n, EPISODE_FILE)
         if ok:
             break
         print(f"[{attempt}/{MAX_ATTEMPTS}] الحلقة طلعت {length:.0f} ثانية - هجرب أقصر")
         max_words = int(max_words * 0.8)
     if not ok:
         print("بسرّع الصوت عشان تدخل في الدقيقة...")
-        ok, length = build_video(story, sprites, ep, n, out, extra_rate=20)
+        ok, length = build_video(story, sprites, ep, n, EPISODE_FILE, extra_rate=20)
     if not ok:
         raise RuntimeError(f"الحلقة لسه أطول من دقيقة ({length:.0f} ثانية)")
     print(f"مدة الحلقة: {length:.1f} ثانية")
@@ -675,15 +794,42 @@ def main():
     caption = (f"🎬 {story['title']} - الحلقة {n} من {EPISODES_PER_STORY}\n"
                f"{ep.get('episode_title', '')}\n\n{story.get('hashtags', '')} #Shorts")
     print("برفع على تليجرام...")
-    send_to_telegram(out, caption)
+    send_to_telegram(EPISODE_FILE, caption)
 
     # نحفظ الحالة بعد ما الإرسال ينجح بس
     story["summaries"].append(ep.get("summary", ""))
     if len(story["summaries"]) >= EPISODES_PER_STORY:
         finished.append(story["title"])
-    save_state({"story": story, "finished": finished[-50:]})
+    save_state({"story": story, "finished": finished[-50:], "last_post": time.time()})
+    try:
+        os.remove(EPISODE_FILE)
+    except OSError:
+        pass
     print("تم ✅")
 
 
+def main():
+    check_setup()
+    if RUN_ONCE:
+        post_episode(load_state())
+        return
+
+    interval = POST_EVERY_HOURS * 3600
+    print(f"البوت شغال - حلقة كل {POST_EVERY_HOURS:g} ساعة")
+    while True:
+        try:
+            state = load_state()
+            wait = state.get("last_post", 0) + interval - time.time()
+            if wait > 0:
+                print(f"الحلقة الجاية بعد {wait / 60:.0f} دقيقة")
+                time.sleep(min(wait, 3600))  # بنصحى كل ساعة نراجع
+                continue
+            post_episode(state)
+        except Exception:
+            traceback.print_exc()
+            print(f"حصل خطأ - هجرب تاني بعد {RETRY_AFTER_ERROR_MIN:g} دقيقة")
+            time.sleep(RETRY_AFTER_ERROR_MIN * 60)
+
+
 if __name__ == "__main__":
-    main()[span_83](start_span)[span_83](end_span)
+    main()
