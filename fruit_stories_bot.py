@@ -18,67 +18,67 @@ Gemini (القصة والحلقات) -> Pollinations (رسم الشخصيات) -
     1) اعمل جروب/قناة خاصة جديدة، وضيف البوت أدمن بصلاحية "تثبيت الرسايل" (Pin messages).
     2) هات الـ chat_id بتاعه (بيبدأ بـ -100) وحطه في STORAGE_CHAT_ID.
     لو سبت STORAGE_CHAT_ID فاضي، الحالة والصور بتتحفظ على الجهاز (للتجربة بس).
-""[span_4](start_span)"[span_4](end_span)
+""[span_3](start_span)"[span_3](end_span)
 
-import array[span_5](start_span)[span_5](end_span)
-import asyncio[span_6](start_span)[span_6](end_span)
-import hashlib[span_7](start_span)[span_7](end_span)
-import io[span_8](start_span)[span_8](end_span)
-import json[span_9](start_span)[span_9](end_span)
-import math[span_10](start_span)[span_10](end_span)
-import os[span_11](start_span)[span_11](end_span)
-import random[span_12](start_span)[span_12](end_span)
-import re[span_13](start_span)[span_13](end_span)
-import shutil[span_14](start_span)[span_14](end_span)
-import subprocess[span_15](start_span)[span_15](end_span)
-import tempfile[span_16](start_span)[span_16](end_span)
-import time[span_17](start_span)[span_17](end_span)
-import wave[span_18](start_span)[span_18](end_span)
-from urllib.parse import quote[span_19](start_span)[span_19](end_span)
+import array[span_4](start_span)[span_4](end_span)
+import asyncio[span_5](start_span)[span_5](end_span)
+import hashlib[span_6](start_span)[span_6](end_span)
+import io[span_7](start_span)[span_7](end_span)
+import json[span_8](start_span)[span_8](end_span)
+import math[span_9](start_span)[span_9](end_span)
+import os[span_10](start_span)[span_10](end_span)
+import random[span_11](start_span)[span_11](end_span)
+import re[span_12](start_span)[span_12](end_span)
+import shutil[span_13](start_span)[span_13](end_span)
+import subprocess[span_14](start_span)[span_14](end_span)
+import tempfile[span_15](start_span)[span_15](end_span)
+import time[span_16](start_span)[span_16](end_span)
+import wave[span_17](start_span)[span_17](end_span)
+from urllib.parse import quote[span_18](start_span)[span_18](end_span)
 
-import arabic_reshaper[span_20](start_span)[span_20](end_span)
-import edge_tts[span_21](start_span)[span_21](end_span)
-import requests[span_22](start_span)[span_22](end_span)
-from bidi.algorithm import get_display[span_23](start_span)[span_23](end_span)
-from google import genai[span_24](start_span)[span_24](end_span)
-from google.genai import types[span_25](start_span)[span_25](end_span)
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat[span_26](start_span)[span_26](end_span)
+import arabic_reshaper[span_19](start_span)[span_19](end_span)
+import edge_tts[span_20](start_span)[span_20](end_span)
+import requests[span_21](start_span)[span_21](end_span)
+from bidi.algorithm import get_display[span_22](start_span)[span_22](end_span)
+from google import genai[span_23](start_span)[span_23](end_span)
+from google.genai import types[span_24](start_span)[span_24](end_span)
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat[span_25](start_span)[span_25](end_span)
 
 # ===================== الإعدادات =====================
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "حط_المفتاح_هنا")[span_27](start_span)[span_27](end_span)
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "حط_توكن_البوت_هنا")[span_28](start_span)[span_28](end_span)
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "حط_ايدي_جروب_الفيديوهات_هنا")[span_29](start_span)[span_29](end_span)
-STORAGE_CHAT_ID = os.getenv("STORAGE_CHAT_ID", "")  # جروب الذاكرة (اختياري للتجربة)
-USE_AI_IMAGES = os.getenv("USE_AI_IMAGES", "1") == "1"  # 0 = شخصيات مرسومة بالكود بس
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "حط_المفتاح_هنا")[span_26](start_span)[span_26](end_span)
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "حط_توكن_البوت_هنا")[span_27](start_span)[span_27](end_span)
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "حط_ايدي_جروب_الفيديوهات_هنا")[span_28](start_span)[span_28](end_span)
+STORAGE_CHAT_ID = os.getenv("STORAGE_CHAT_ID", "")  # جروب الذاكرة (اختياري للتجربة)[span_29](start_span)[span_29](end_span)
+USE_AI_IMAGES = os.getenv("USE_AI_IMAGES", "1") == "1"  # 0 = شخصيات مرسومة بالكود بس[span_30](start_span)[span_30](end_span)
 
 # موديلات Gemini مرتبة من الأحسن للأقل. البوت بيجرب الأول، ولو فشل (مش موجود / الكوتا خلصت / السيرفر واقع)
 # بينزل للي بعده لحد ما واحد يشتغل. تقدر تغيّر الترتيب من متغير GEMINI_MODELS (أسماء بينها فاصلة).
 GEMINI_MODELS = [m.strip() for m in os.getenv(
     "GEMINI_MODELS",
     "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.8-flash",
-).split(",") if m.strip()][span_30](start_span)[span_30](end_span)[span_31](start_span)[span_31](end_span)
-_dead_models = set()   # موديلات فشلت في التشغيل ده، منجربهاش تاني
-FONT_PATH = "Cairo-Bold.ttf[span_32](start_span)"[span_32](end_span)
-LOCAL_STATE_FILE = "story_state.json[span_33](start_span)"[span_33](end_span)
-SPRITE_DIR = "sprites[span_34](start_span)"[span_34](end_span)
-EPISODES_PER_STORY = 10[span_35](start_span)[span_35](end_span)
+).split(",") if m.strip()][span_31](start_span)[span_31](end_span)[span_32](start_span)[span_32](end_span)
+_dead_models = set()   # موديلات فشلت في التشغيل ده، منجربهاش تاني[span_33](start_span)[span_33](end_span)
+FONT_PATH = "Cairo-Bold.ttf[span_34](start_span)"[span_34](end_span)
+LOCAL_STATE_FILE = "story_state.json[span_35](start_span)"[span_35](end_span)
+SPRITE_DIR = "sprites[span_36](start_span)"[span_36](end_span)
+EPISODES_PER_STORY = 10[span_37](start_span)[span_37](end_span)
 
-MAX_SECONDS = 58.0   # حد أمان تحت الدقيقة
-MAX_ATTEMPTS = 3[span_36](start_span)[span_36](end_span)
-FPS = 30[span_37](start_span)[span_37](end_span)
-W, H = 1080, 1920[span_38](start_span)[span_38](end_span)
-SPRITE_BOTTOM = 1080          # أرضية الشخصية
-SPRITE_MAX_W, SPRITE_MAX_H = 800, 760[span_39](start_span)[span_39](end_span)
+MAX_SECONDS = 58.0   # حد أمان تحت الدقيقة[span_38](start_span)[span_38](end_span)
+MAX_ATTEMPTS = 3[span_39](start_span)[span_39](end_span)
+FPS = 30[span_40](start_span)[span_40](end_span)
+W, H = 1080, 1920[span_41](start_span)[span_41](end_span)
+SPRITE_BOTTOM = 1080          # أرضية الشخصية[span_42](start_span)[span_42](end_span)
+SPRITE_MAX_W, SPRITE_MAX_H = 800, 760[span_43](start_span)[span_43](end_span)
 COLORS = [
     ((20, 30, 70), (60, 20, 90)),
     ((10, 60, 70), (20, 20, 50)),
     ((90, 30, 30), (30, 10, 40)),
     ((20, 70, 40), (10, 30, 60)),
     ((80, 50, 10), (40, 10, 30)),
-][span_40](start_span)[span_40](end_span)
+][span_44](start_span)[span_44](end_span)
 
-NARRATOR = "الراوي[span_41](start_span)"[span_41](end_span)
-API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}[span_42](start_span)"[span_42](end_span)
+NARRATOR = "الراوي[span_45](start_span)"[span_45](end_span)
+API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}[span_46](start_span)"[span_46](end_span)
 
 # ===================== 1) كتابة القصة والحلقات =====================
 STORY_PROMPT = """
@@ -102,7 +102,7 @@ STORY_PROMPT = """
                    "gender": "male أو female", "age": "child أو adult أو elder",
                    "role": "دورها في القصة", "personality": "طباعها"}}],
   "outline": ["ملخص أحداث الحلقة 1", "ملخص الحلقة 2", "... لحد الحلقة {n}"]}}
-""[span_43](start_span)"[span_43](end_span)
+""[span_47](start_span)"[span_47](end_span)
 
 EPISODE_PROMPT = """
 انت كاتب دراما مصري. بنكتب مسلسل فواكه من {n_total} حلقات بالعامية المصرية.
@@ -127,7 +127,7 @@ EPISODE_PROMPT = """
 {{"episode_title": "عنوان الحلقة",
   "scenes": [{{"speaker": "الاسم", "text": "الجملة"}}],
   "summary": "ملخص 2 لـ 3 جمل بالأحداث المهمة اللي حصلت في الحلقة دي (للذاكرة)"}}
-""[span_44](start_span)"[span_44](end_span)
+""[span_48](start_span)"[span_48](end_span)
 
 
 def parse_json(text):
@@ -138,7 +138,7 @@ def parse_json(text):
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
             raise ValueError(f"الرد مش JSON:\n{text[:300]}")
-        return json.loads(match.group(0))[span_45](start_span)[span_45](end_span)
+        return json.loads(match.group(0))[span_49](start_span)[span_49](end_span)
 
 
 def ask_json(prompt):
@@ -167,7 +167,7 @@ def ask_json(prompt):
             if any(code in str(e) for code in ("404", "NOT_FOUND", "403", "PERMISSION_DENIED")):
                 _dead_models.add(model)
             time.sleep(1)
-    raise RuntimeError("كل موديلات Gemini فشلت:\n" + "\n".join(errors))[span_46](start_span)[span_46](end_span)
+    raise RuntimeError("كل موديلات Gemini فشلت:\n" + "\n".join(errors))[span_50](start_span)[span_50](end_span)
 
 
 def new_story(finished_titles):
@@ -183,7 +183,7 @@ def new_story(finished_titles):
     story["characters"].append(narrator)
     story["outline"] = story["outline"][:EPISODES_PER_STORY]
     story["summaries"] = []
-    return story[span_47](start_span)[span_47](end_span)
+    return story[span_51](start_span)[span_51](end_span)
 
 
 def generate_episode(story, n, max_words):
@@ -217,10 +217,23 @@ def generate_episode(story, n, max_words):
     if not scenes:
         raise ValueError("الحلقة فاضية")
     ep["scenes"] = scenes
-    return ep[span_48](start_span)[span_48](end_span)
+    return ep[span_52](start_span)[span_52](end_span)
 
 
 # ===================== 2) تليجرام: الذاكرة والملفات =====================
+def tg_get(method, params=None, timeout=60, retries=3):
+    for attempt in range(1, retries + 1):
+        try:
+            r = requests.get(f"{API}/{method}", params=params, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except requests.exceptions.RequestException as e:
+            if attempt == retries:
+                raise
+            print(f"  بطء/فشل في الاتصال بتليجرام ({method})، محاولة {attempt}/{retries}...: {e}")
+            time.sleep(2 * attempt)
+
+
 def tg_upload_document(chat_id, filename, raw, caption=""):
     r = requests.post(
         f"{API}/sendDocument",
@@ -229,33 +242,31 @@ def tg_upload_document(chat_id, filename, raw, caption=""):
         timeout=120,
     )
     r.raise_for_status()
-    return r.json()["result"][span_49](start_span)[span_49](end_span)
+    return r.json()["result"][span_53](start_span)[span_53](end_span)
 
 
 def tg_download(file_id):
-    fr = requests.get(f"{API}/getFile", params={"file_id": file_id}, timeout=30)
-    fr.raise_for_status()
-    file_path = fr.json()["result"]["file_path"]
+    fr = tg_get("getFile", params={"file_id": file_id}, timeout=30, retries=3)
+    file_path = fr["result"]["file_path"]
     data = requests.get(
         f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_path}", timeout=120
     )
     data.raise_for_status()
-    return data.content[span_50](start_span)[span_50](end_span)
+    return data.content[span_54](start_span)[span_54](end_span)[span_55](start_span)[span_55](end_span)
 
 
 def load_state():
     """يرجع حالة المسلسل، أو {} لو أول مرة."""
     if STORAGE_CHAT_ID:
-        r = requests.get(f"{API}/getChat", params={"chat_id": STORAGE_CHAT_ID}, timeout=30)
-        r.raise_for_status()
-        pinned = r.json()["result"].get("pinned_message")
+        r = tg_get("getChat", params={"chat_id": STORAGE_CHAT_ID}, timeout=60, retries=3)
+        pinned = r["result"].get("pinned_message")
         if not pinned or "document" not in pinned:
             return {}
         return json.loads(tg_download(pinned["document"]["file_id"]))
     if os.path.exists(LOCAL_STATE_FILE):
         with open(LOCAL_STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
-    return {}[span_51](start_span)[span_51](end_span)
+    return {}[span_56](start_span)[span_56](end_span)[span_57](start_span)[span_57](end_span)
 
 
 def save_state(state):
@@ -271,18 +282,18 @@ def save_state(state):
               "disable_notification": True},
         timeout=30,
     )
-    p.raise_for_status()  # آخر رسالة مثبّتة هي اللي بتتقري المرة الجاية
+    p.raise_for_status()  # آخر رسالة مثبّتة هي اللي بتتقري المرة الجاية[span_58](start_span)[span_58](end_span)
 
 
 # ===================== 3) رسم الشخصيات =====================
 def story_slug(story):
-    return hashlib.md5(story["title"].encode("utf-8")).hexdigest()[:8][span_52](start_span)[span_52](end_span)
+    return hashlib.md5(story["title"].encode("utf-8")).hexdigest()[:8][span_59](start_span)[span_59](end_span)
 
 
 def sprite_path(story, index):
     folder = os.path.join(SPRITE_DIR, story_slug(story))
     os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, f"{index}.png")[span_53](start_span)[span_53](end_span)
+    return os.path.join(folder, f"{index}.png")[span_60](start_span)[span_60](end_span)
 
 
 def remove_white_background(img):
@@ -306,7 +317,7 @@ def remove_white_background(img):
     out = img.convert("RGBA")
     out.putalpha(alpha)
     bbox = alpha.getbbox()
-    return out.crop(bbox) if bbox else None[span_54](start_span)[span_54](end_span)
+    return out.crop(bbox) if bbox else None[span_61](start_span)[span_61](end_span)
 
 
 def generate_ai_sprite(character):
@@ -329,7 +340,7 @@ def generate_ai_sprite(character):
         except Exception as e:
             print("  تعذر توليد الصورة:", e)
         time.sleep(3)
-    return None[span_55](start_span)[span_55](end_span)
+    return None[span_62](start_span)[span_62](end_span)
 
 
 def create_sprites(story):
@@ -349,7 +360,7 @@ def create_sprites(story):
             msg = tg_upload_document(STORAGE_CHAT_ID, f"{story_slug(story)}_{i}.png", buf.getvalue(),
                                      f"{story['title']} - {c['name']}")
             c["sprite_file_id"] = msg["document"]["file_id"]
-        time.sleep(2)[span_56](start_span)[span_56](end_span)
+        time.sleep(2)[span_63](start_span)[span_63](end_span)
 
 
 def hex_rgb(value):
@@ -357,7 +368,7 @@ def hex_rgb(value):
     if not m:
         return (230, 70, 90)
     h = m.group(1)
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))[span_57](start_span)[span_57](end_span)
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))[span_64](start_span)[span_64](end_span)
 
 
 def draw_blob(color, mouth, blink):
@@ -387,7 +398,7 @@ def draw_blob(color, mouth, blink):
     d.ellipse((260, 470, 380, 470 + mh), fill=(120, 20, 40))
     if mouth > 0.3:
         d.ellipse((285, 470 + mh - 32, 355, 470 + mh), fill=(230, 90, 100))
-    return img[span_58](start_span)[span_58](end_span)
+    return img[span_65](start_span)[span_65](end_span)
 
 
 class Sprite:
@@ -403,7 +414,7 @@ class Sprite:
         key = (mouth_level, blink)
         if key not in self.cache:
             self.cache[key] = draw_blob(self.color, mouth_level / 4, blink)
-        return self.cache[key][span_59](start_span)[span_59](end_span)
+        return self.cache[key][span_66](start_span)[span_66](end_span)
 
 
 def load_sprites(story):
@@ -421,7 +432,7 @@ def load_sprites(story):
             except Exception as e:
                 print("تعذر تحميل صورة", c["name"], e)
         sprites[c["name"]] = Sprite(image=image, color=c.get("color"))
-    return sprites[span_60](start_span)[span_60](end_span)
+    return sprites[span_67](start_span)[span_67](end_span)
 
 
 # ===================== 4) الصوت =====================
@@ -436,11 +447,11 @@ def voice_settings(story, speaker):
         return voice, "+35Hz", 8
     if age == "elder":
         return voice, "-15Hz", -5
-    return voice, "+0Hz", 3[span_61](start_span)[span_61](end_span)
+    return voice, "+0Hz", 3[span_68](start_span)[span_68](end_span)
 
 
 async def make_audio(text, path, voice, pitch, rate):
-    await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=pitch).save(path)[span_62](start_span)[span_62](end_span)
+    await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=pitch).save(path)[span_69](start_span)[span_69](end_span)
 
 
 def audio_duration(path):
@@ -449,7 +460,7 @@ def audio_duration(path):
          "-of", "default=noprint_wrappers=1:nokey=1", path],
         check=True, capture_output=True, text=True,
     )
-    return float(out.stdout.strip())[span_63](start_span)[span_63](end_span)
+    return float(out.stdout.strip())[span_70](start_span)[span_70](end_span)
 
 
 def mouth_amplitudes(mp3, tmp, n_frames):
@@ -472,12 +483,12 @@ def mouth_amplitudes(mp3, tmp, n_frames):
         a = 0.0 if a < 0.08 else a
         smooth = 0.5 * smooth + 0.5 * a
         out.append(smooth)
-    return out[span_64](start_span)[span_64](end_span)
+    return out[span_71](start_span)[span_71](end_span)
 
 
 # ===================== 5) الخلفية والنص =====================
 def ar(text):
-    return get_display(arabic_reshaper.reshape(text))[span_65](start_span)[span_65](end_span)
+    return get_display(arabic_reshaper.reshape(text))[span_72](start_span)[span_72](end_span)
 
 
 def wrap_text(text, font, max_width, draw):
@@ -492,7 +503,7 @@ def wrap_text(text, font, max_width, draw):
             current = word
     if current:
         lines.append(current)
-    return lines[span_66](start_span)[span_66](end_span)
+    return lines[span_73](start_span)[span_73](end_span)
 
 
 def gradient_background(index):
@@ -503,14 +514,14 @@ def gradient_background(index):
         t = y / H
         color = tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
         draw.line([(0, y), (W, y)], fill=color)
-    return img[span_67](start_span)[span_67](end_span)
+    return img[span_74](start_span)[span_74](end_span)
 
 
 def draw_centered(draw, text, font, y, fill):
     shaped = ar(text)
     x = (W - draw.textlength(shaped, font=font)) / 2
     draw.text((x + 4, y + 4), shaped, font=font, fill=(0, 0, 0))
-    draw.text((x, y), shaped, font=font, fill=fill)[span_68](start_span)[span_68](end_span)
+    draw.text((x, y), shaped, font=font, fill=fill)[span_75](start_span)[span_75](end_span)
 
 
 def make_base(scene, ep_label, color_idx):
@@ -532,7 +543,7 @@ def make_base(scene, ep_label, color_idx):
     for line in lines:
         draw_centered(draw, line, font, y, (255, 255, 255))
         y += line_h
-    return img[span_69](start_span)[span_69](end_span)
+    return img[span_76](start_span)[span_76](end_span)
 
 
 # ===================== 6) تجميع الفيديو =====================
@@ -567,7 +578,7 @@ def render_scene(base, sprite, amps, mp3, seg_path, blink_offset):
         proc.stdin.close()
         proc.wait()
     if proc.returncode != 0:
-        raise RuntimeError("ffmpeg فشل في تجميع المشهد")[span_70](start_span)[span_70](end_span)
+        raise RuntimeError("ffmpeg فشل في تجميع المشهد")[span_77](start_span)[span_77](end_span)
 
 
 def build_video(story, sprites, ep, n, out_path, extra_rate=0):
@@ -612,7 +623,7 @@ def build_video(story, sprites, ep, n, out_path, extra_rate=0):
             return False, final
         return True, final
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)[span_71](start_span)[span_71](end_span)
+        shutil.rmtree(tmp, ignore_errors=True)[span_78](start_span)[span_78](end_span)
 
 
 # ===================== 7) تليجرام: إرسال الفيديو =====================
@@ -625,7 +636,7 @@ def send_to_telegram(video_path, caption):
             files={"video": f},
             timeout=300,
         )
-    r.raise_for_status()[span_72](start_span)[span_72](end_span)
+    r.raise_for_status()[span_79](start_span)[span_79](end_span)
 
 
 # ===================== التشغيل =====================
@@ -675,4 +686,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()[span_73](start_span)[span_73](end_span)
+    main()[span_80](start_span)[span_80](end_span)
