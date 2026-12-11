@@ -1,7 +1,8 @@
 google-genai
-edge-tts
+edge-tts>=7.4.1
 pillow
 arabic-reshaper
 python-bidi
 requests
 imageio-ffmpeg
+gTTS
