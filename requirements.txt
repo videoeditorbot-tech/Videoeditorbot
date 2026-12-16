@@ -1,5 +1,5 @@
 google-genai
-edge-tts>=7.4.1
+edge-tts
 pillow
 arabic-reshaper
 python-bidi
